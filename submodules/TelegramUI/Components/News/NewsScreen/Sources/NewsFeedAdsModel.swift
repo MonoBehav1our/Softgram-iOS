@@ -7,7 +7,8 @@ import NewsFeedSupport
 /// bindings: the feed's ads context's latest answer, the ads the user has seen (`markShown`), which keep their posts
 /// through newer answers, and the ads reported or hidden, which never come back.
 final class NewsFeedAdsModel {
-    private let context: FeedSponsoredMessagesContext
+    private var context: FeedSponsoredMessagesContext?
+    private var requestsReleased = false
     private var slots = NewsAdSlots(firstAfterPosts: nil, postsBetween: nil)
     private var answer: [NewsFeedAd] = []
     /// Every ad an answer brought, by opaque id: a shown ad stays placed after a newer answer drops it.
@@ -20,14 +21,36 @@ final class NewsFeedAdsModel {
     private var lastPosts: [AnyHashable] = []
     /// The ads the last pass placed, by row identity.
     private(set) var placedAds: [NewsAdIdentity: NewsFeedAd] = [:]
-    private var stateDisposable: Disposable?
+    private let stateDisposable = MetaDisposable()
+    private var adsPreferenceDisposable: Disposable?
     /// A new answer (or the first): the rows need a pass.
     var updated: (() -> Void)?
 
     init(engine: TelegramEngine, feed: EngineFeedSponsoredMessagesFeed) {
-        // Held until News is first shown (`releaseRequests()`), as the feeds are.
-        self.context = engine.feed.sponsoredMessagesContext(feed: feed, requestsHeld: true)
-        self.stateDisposable = (self.context.state
+        self.adsPreferenceDisposable = (SoftgramSettings.systemAdsEnabled
+        |> deliverOnMainQueue).start(next: { [weak self] enabled in
+            self?.setAdsEnabled(enabled, engine: engine, feed: feed)
+        })
+    }
+
+    private func setAdsEnabled(_ enabled: Bool, engine: TelegramEngine, feed: EngineFeedSponsoredMessagesFeed) {
+        guard enabled else {
+            self.stateDisposable.set(nil)
+            self.context = nil
+            self.answer.removeAll()
+            self.known.removeAll()
+            self.shown.removeAll()
+            self.lastPlacements.removeAll()
+            self.lastPosts.removeAll()
+            self.placedAds.removeAll()
+            self.slots = NewsAdSlots(firstAfterPosts: nil, postsBetween: nil)
+            self.updated?()
+            return
+        }
+
+        let context = engine.feed.sponsoredMessagesContext(feed: feed, requestsHeld: !self.requestsReleased)
+        self.context = context
+        self.stateDisposable.set((context.state
         |> deliverOnMainQueue).start(next: { [weak self] state in
             guard let self else {
                 return
@@ -40,20 +63,22 @@ final class NewsFeedAdsModel {
                 }
             }
             self.updated?()
-        })
+        }))
     }
 
     deinit {
-        self.stateDisposable?.dispose()
+        self.adsPreferenceDisposable?.dispose()
+        self.stateDisposable.dispose()
     }
 
     func releaseRequests() {
-        self.context.releaseRequests()
+        self.requestsReleased = true
+        self.context?.releaseRequests()
     }
 
     /// The feed refreshed (or reloaded): its ads are asked for again.
     func refresh() {
-        self.context.refresh()
+        self.context?.refresh()
     }
 
     /// The rows were replaced (Reload Feed, Added's jump): no seen ad keeps a post that is gone.
@@ -68,7 +93,7 @@ final class NewsFeedAdsModel {
         }
         self.shown[opaqueId] = nil
         if opaqueId != NewsFeedAd.debugFixtureOpaqueId {
-            self.context.remove(opaqueId: opaqueId)
+            self.context?.remove(opaqueId: opaqueId)
         }
         return true
     }
@@ -84,6 +109,9 @@ final class NewsFeedAdsModel {
     /// The ad after each post for one pass of a list's rows (`posts`: the post rows' identities, in order).
     /// `debugFixture`: with `TG_NEWS_DEBUG_ADS=1` and no ad from the server, the fixture's ad, after the second post.
     func ads(posts: [AnyHashable], debugFixture: () -> NewsFeedAd?) -> [AnyHashable: NewsFeedAd] {
+        guard self.context != nil else {
+            return [:]
+        }
         var answer = self.answer.filter { ad in
             return ad.attribute.map { !self.removedAdIds.contains($0.opaqueId) } ?? false
         }

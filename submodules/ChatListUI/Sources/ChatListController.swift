@@ -3612,20 +3612,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         }
         if let reorderedFilterIds = reorderedFilterIdsValue {
             let _ = (self.context.engine.peers.updateChatListFiltersInteractively { stateFilters in
-                var updatedFilters: [ChatListFilter] = []
-                for id in reorderedFilterIds {
-                    if let index = stateFilters.firstIndex(where: { $0.id == id }) {
-                        updatedFilters.append(stateFilters[index])
-                    }
-                }
-                updatedFilters.append(contentsOf: stateFilters.compactMap { filter -> ChatListFilter? in
-                    if !updatedFilters.contains(where: { $0.id == filter.id }) {
-                        return filter
-                    } else {
-                        return nil
-                    }
-                })
-                return updatedFilters
+                return chatListFiltersReordered(stateFilters, ids: reorderedFilterIds)
             }
             |> deliverOnMainQueue).startStandalone(completed: { [weak self] in
                 guard let strongSelf = self else {
@@ -3948,9 +3935,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         self.filterDisposable.set((combineLatest(queue: .mainQueue(),
             filterItems,
             self.context.account.postbox.peerView(id: self.context.account.peerId),
-            self.context.engine.data.get(TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: false))
+            self.context.engine.data.get(TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: false)),
+            SoftgramSettings.hideAllChatsTab
         )
-        |> deliverOnMainQueue).startStrict(next: { [weak self] countAndFilterItems, peerView, limits in
+        |> deliverOnMainQueue).startStrict(next: { [weak self] countAndFilterItems, peerView, limits, hideAllChats in
             guard let strongSelf = self else {
                 return
             }
@@ -3958,7 +3946,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             let isPremium = peerView.peers[peerView.peerId]?.isPremium
             strongSelf.isPremium = isPremium ?? false
             
-            let (_, items) = countAndFilterItems
+            let hideAllChatsInRoot = hideAllChats && strongSelf.location == .chatList(groupId: .root)
+            let items = chatListFolderItemsForNavigation(countAndFilterItems.1, hideAllChats: hideAllChatsInRoot)
+            let allChatsHidden = hideAllChatsInRoot && items.contains(where: { $0.0.id != 0 })
             var filterItems: [ChatListFilterTabEntry] = []
             
             for (filter, unreadCount, hasUnmutedUnread) in items {
@@ -3980,7 +3970,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                 resolvedItems = []
             }
             
-            let firstItem = countAndFilterItems.1.first?.0 ?? .allChats
+            let firstItem = items.first?.0 ?? .allChats
             let firstItemEntryId: ChatListFilterTabEntryId
             switch firstItem {
                 case .allChats:
@@ -3993,22 +3983,24 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             var resetCurrentEntry = false
             if !resolvedItems.contains(where: { $0.id == selectedEntryId }) {
                 resetCurrentEntry = true
+                let fallback = allChatsHidden ? (resolvedItems.first?.id ?? .all) : .all
                 if let tabContainerData = strongSelf.tabContainerData {
                     var found = false
-                    if let index = tabContainerData.0.firstIndex(where: { $0.id == selectedEntryId }) {
-                        for i in (0 ..< index - 1).reversed() {
-                            if resolvedItems.contains(where: { $0.id == tabContainerData.0[i].id }) {
-                                selectedEntryId = tabContainerData.0[i].id
+                    if !(allChatsHidden && selectedEntryId == .all),
+                       let index = tabContainerData.0.firstIndex(where: { $0.id == selectedEntryId }) {
+                        for item in tabContainerData.0[..<index].reversed() {
+                            if resolvedItems.contains(where: { $0.id == item.id }) {
+                                selectedEntryId = item.id
                                 found = true
                                 break
                             }
                         }
                     }
                     if !found {
-                        selectedEntryId = .all
+                        selectedEntryId = fallback
                     }
                 } else {
-                    selectedEntryId = .all
+                    selectedEntryId = fallback
                 }
             }
             let filtersLimit = isPremium == false ? limits.maxFoldersCount : nil
@@ -4028,10 +4020,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                         availableFilters.append(.filter(item.0))
                 }
             }
-            if !hasAllChats {
+            if !hasAllChats && !allChatsHidden {
                 availableFilters.insert(.all, at: 0)
             }
-            strongSelf.chatListDisplayNode.mainContainerNode.updateAvailableFilters(availableFilters, limit: filtersLimit)
+            strongSelf.chatListDisplayNode.mainContainerNode.updateAvailableFilters(availableFilters, limit: filtersLimit, preferredId: selectedEntryId)
             
             if isPremium == nil && items.isEmpty {
                 strongSelf.mainReady.set(strongSelf.chatListDisplayNode.mainContainerNode.currentItemNode.ready)
@@ -4062,7 +4054,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                 firstUpdate?()
             }
             
-            if resetCurrentEntry {
+            if resetCurrentEntry && selectedEntryId != strongSelf.chatListDisplayNode.mainContainerNode.currentItemFilter {
                 strongSelf.selectTab(id: selectedEntryId, switchToChatsIfNeeded: false)
             }
         }))
@@ -6695,9 +6687,10 @@ public func presentChatListTabBarMenu(
             TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId),
             TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: false),
             TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: true)
-        )
+        ),
+        SoftgramSettings.hideAllChatsTab |> take(1)
     )
-    |> deliverOnMainQueue).startStandalone(next: { presetList, filterItemsAndTotalCount, result in
+    |> deliverOnMainQueue).startStandalone(next: { presetList, filterItemsAndTotalCount, result, hideAllChats in
         guard let (presentationData, isFolderOpen) = state() else {
             return
         }
@@ -6725,7 +6718,8 @@ public func presentChatListTabBarMenu(
             })
         })))
         
-        if isFolderOpen {
+        let showsAllChats = isFolderOpen && !hideAllChats
+        if showsAllChats {
             items.append(.separator)
             
             items.append(.action(ContextMenuActionItem(text: presentationData.strings.ChatList_FolderAllChats, icon: { theme in
@@ -6737,7 +6731,7 @@ public func presentChatListTabBarMenu(
         }
         
         if hasFolders {
-            if !isFolderOpen {
+            if !showsAllChats {
                 items.append(.separator)
             }
             

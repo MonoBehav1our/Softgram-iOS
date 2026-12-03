@@ -6,7 +6,7 @@ import ChatListV2Model
 
 /// The root's folders (`ChatListControllerImpl.tabContainerData` and `ChatListContainerNode.availableFilters`).
 struct ChatListV2FolderState {
-    /// The pages, in order, All Chats included.
+    /// The visible pages, in order.
     let order: [ChatListV2FolderId]
     /// The folders' definitions, by id.
     let filters: [Int32: ChatListFilter]
@@ -15,9 +15,10 @@ struct ChatListV2FolderState {
     /// A non-premium account's folder limit (nil for premium).
     let limit: Int32?
 
-    /// The last page a swipe reaches: past the limit (All Chats counts as one more) the premium screen opens instead.
+    /// The last page a swipe reaches before opening the premium screen.
     var maxIndex: Int {
-        let limit = self.limit.map { Int($0) + 1 } ?? self.order.count
+        let allChatsCount = self.order.contains(.all) ? 1 : 0
+        let limit = self.limit.map { Int($0) + allChatsCount } ?? self.order.count
         return min(limit, self.order.count) - 1
     }
 

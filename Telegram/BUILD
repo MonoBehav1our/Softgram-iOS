@@ -2093,6 +2093,15 @@ ios_application(
     visibility = ["//visibility:public"],
 )
 
+_XCODE_CONFIGURATIONS = {
+    "Debug": {
+        "//command_line_option:compilation_mode": "dbg",
+    },
+    "Release": {
+        "//command_line_option:compilation_mode": "opt",
+    },
+}
+
 xcodeproj(
     name = "Telegram_xcodeproj",
     bazel_path = telegram_bazel_path,
@@ -2102,15 +2111,21 @@ xcodeproj(
         top_level_target(":Telegram", target_environments = ["device", "simulator"]),
         ":iOSAppUITestSuite",
     ],
-    xcode_configurations = {
-        "Debug": {
-            "//command_line_option:compilation_mode": "dbg",
-        },
-        "Release": {
-            "//command_line_option:compilation_mode": "opt",
-        },
-    },
-    default_xcode_configuration = "Debug"
+    xcode_configurations = _XCODE_CONFIGURATIONS,
+    default_xcode_configuration = "Debug",
+)
+
+xcodeproj(
+    name = "Telegram_simulator_xcodeproj",
+    bazel_path = telegram_bazel_path,
+    project_name = "Telegram",
+    tags = ["manual"],
+    top_level_targets = [
+        top_level_target(":Telegram", target_environments = ["simulator"]),
+        ":iOSAppUITestSuite",
+    ],
+    xcode_configurations = _XCODE_CONFIGURATIONS,
+    default_xcode_configuration = "Debug",
 )
 
 filegroup(

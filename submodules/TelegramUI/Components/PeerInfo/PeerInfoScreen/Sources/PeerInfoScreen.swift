@@ -176,6 +176,7 @@ enum PeerInfoSettingsSection {
     case chatFolders
     case notificationsAndSounds
     case privacyAndSecurity
+    case softgram
     case passwordSetup
     case dataAndStorage
     case appearance

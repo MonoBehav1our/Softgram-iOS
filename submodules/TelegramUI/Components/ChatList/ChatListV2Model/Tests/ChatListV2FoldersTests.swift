@@ -22,6 +22,22 @@ final class ChatListV2FoldersTests: XCTestCase {
         XCTAssertEqual(chatListV2FolderOrder(items: [.filter(1), .filter(2)], isPremium: true), [.all, .filter(1), .filter(2)])
     }
 
+    func testHiddenAllChatsIsAbsentFromThePagerAndSelectionMovesToTheFirstFolder() {
+        let previousOrder: [ChatListV2FolderId] = [.filter(1), .filter(2), .all, .filter(3)]
+        let visibleOrder = chatListV2FolderOrder(items: previousOrder, isPremium: true, includeAllChats: false)
+        XCTAssertEqual(visibleOrder, [.filter(1), .filter(2), .filter(3)])
+        let selected = chatListV2ResolvedFolderSelection(selected: .all, previousOrder: previousOrder, order: visibleOrder, first: .filter(1))
+        XCTAssertEqual(selected, .filter(1))
+        XCTAssertEqual(chatListV2PageIds(order: visibleOrder, selected: selected), [.filter(1), .filter(2)])
+        XCTAssertEqual(chatListV2PageIds(order: visibleOrder, selected: .all), [])
+    }
+
+    func testRemovingTheLastFolderRestoresAllChatsToThePager() {
+        let visibleOrder = chatListV2FolderOrder(items: [], isPremium: false, includeAllChats: false)
+        XCTAssertEqual(visibleOrder, [.all])
+        XCTAssertEqual(chatListV2ResolvedFolderSelection(selected: .filter(1), previousOrder: [.filter(1)], order: visibleOrder, first: .all), .all)
+    }
+
     // MARK: - Selection
 
     func testTheFirstUpdateSelectsTheServersFirstFolder() {

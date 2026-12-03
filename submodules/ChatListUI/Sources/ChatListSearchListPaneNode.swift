@@ -2794,7 +2794,10 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         |> then(
                             globalPeerSearchContext.searchRemotePeers(engine: context.engine, query: query)
                             |> mapToSignal { result in
-                                return context.engine.peers.searchAdPeers(query: query)
+                                return SoftgramSettings.systemAdsEnabled
+                                |> mapToSignal { enabled -> Signal<[AdPeer], NoError> in
+                                    return enabled ? context.engine.peers.searchAdPeers(query: query) : .single([])
+                                }
                                 |> map { adPeers in
                                     return (result.0, result.1, adPeers, false)
                                 }
@@ -3114,7 +3117,11 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 resolvedMessage,
                 fixedRecentlySearchedPeers,
                 foundThreads,
-                adsHiddenPromise.get()
+                combineLatest(adsHiddenPromise.get(), SoftgramSettings.systemAdsEnabled)
+                |> map { hidden, enabled in
+                    return hidden || !enabled
+                }
+                |> distinctUntilChanged
             )
             |> map { accountPeer, foundLocalPeers, foundRemotePeers, foundRemoteMessages, foundPublicMessages, presentationData, searchState, selectionState, resolvedMessage, recentPeers, allAndFoundThreads, adsHidden -> ([ChatListSearchEntry], Bool, String?)? in
                 let isSearching = foundRemotePeers.3 || foundRemoteMessages.1 || foundPublicMessages.1

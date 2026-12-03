@@ -573,7 +573,9 @@ final class ChatListV2ScreenComponent: Component {
             if !ids.contains(selected) {
                 ids.append(selected)
             }
-            if let pendingSwitchId = self.pendingSwitchId, !ids.contains(pendingSwitchId) {
+            if let pendingSwitchId = self.pendingSwitchId,
+               shared.folders?.order.contains(pendingSwitchId) == true,
+               !ids.contains(pendingSwitchId) {
                 ids.append(pendingSwitchId)
             }
             for id in ids {
@@ -731,8 +733,14 @@ final class ChatListV2ScreenComponent: Component {
         /// 0.35 s spring once its page has rows. `completion` runs once the folder is current, or at once when there is
         /// nothing to switch to; a pending switch that this one replaces has its completion run first, when this one's
         /// does (the tab of the selected folder replaces nothing).
-        func switchToFolder(_ id: ChatListV2FolderId, completion ownCompletion: (() -> Void)? = nil) {
+        func switchToFolder(_ requestedId: ChatListV2FolderId, completion ownCompletion: (() -> Void)? = nil) {
             guard let component = self.component else {
+                ownCompletion?()
+                return
+            }
+            let order = component.shared.folders?.order ?? [.all]
+            let id = requestedId == .all && !order.contains(.all) ? (order.first ?? requestedId) : requestedId
+            guard order.contains(id) else {
                 ownCompletion?()
                 return
             }
@@ -789,8 +797,10 @@ final class ChatListV2ScreenComponent: Component {
             }
             let order = component.shared.folders?.order ?? [.all]
             let previousId = component.shared.selectedFolder
+            guard let index = order.firstIndex(of: id) else {
+                return
+            }
             let previousIndex = order.firstIndex(of: previousId) ?? 0
-            let index = order.firstIndex(of: id) ?? previousIndex
             let wasLoaded = self.pages[id] != nil
             guard let page = self.ensurePage(id) else {
                 return

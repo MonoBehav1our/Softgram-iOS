@@ -9,8 +9,12 @@ public enum ChatListV2FolderId: Hashable {
 
 /// The folders in the order the tabs and the pager show them (`ChatListControllerImpl.reloadFilters`): the server's
 /// order, except that a non-premium account has All Chats first; All Chats is added first when the server's list lacks
-/// it (`ChatListContainerNode.updateAvailableFilters`).
-public func chatListV2FolderOrder(items: [ChatListV2FolderId], isPremium: Bool?) -> [ChatListV2FolderId] {
+/// it (`ChatListContainerNode.updateAvailableFilters`). If hidden, keep it only when there are no other folders.
+public func chatListV2FolderOrder(items: [ChatListV2FolderId], isPremium: Bool?, includeAllChats: Bool = true) -> [ChatListV2FolderId] {
+    if !includeAllChats {
+        let folders = items.filter { $0 != .all }
+        return folders.isEmpty ? [.all] : folders
+    }
     var result: [ChatListV2FolderId] = []
     for item in items {
         if case .all = item, isPremium == false, !result.isEmpty {
@@ -26,15 +30,16 @@ public func chatListV2FolderOrder(items: [ChatListV2FolderId], isPremium: Bool?)
 }
 
 /// The folder selected after the folders changed: the server's first folder at the first update; the selected one while
-/// it exists; else the nearest folder before it that still exists, else All Chats. (`reloadFilters` searches from two
-/// before the removed folder, skipping the one just before it, and traps when the removed folder was first; v2 takes the
-/// nearest.)
+/// it exists; else the nearest preceding folder that still exists, then All Chats or the first visible folder.
 public func chatListV2ResolvedFolderSelection(selected: ChatListV2FolderId?, previousOrder: [ChatListV2FolderId], order: [ChatListV2FolderId], first: ChatListV2FolderId) -> ChatListV2FolderId {
     guard let selected else {
         return first
     }
     if order.contains(selected) {
         return selected
+    }
+    if selected == .all {
+        return order.first ?? first
     }
     if let index = previousOrder.firstIndex(of: selected) {
         for candidate in previousOrder[..<index].reversed() {
@@ -43,7 +48,7 @@ public func chatListV2ResolvedFolderSelection(selected: ChatListV2FolderId?, pre
             }
         }
     }
-    return .all
+    return order.contains(.all) ? .all : (order.first ?? first)
 }
 
 /// The pages that exist: the selected folder and its neighbours (`ChatListContainerNode`, CLCN:1170-1183).

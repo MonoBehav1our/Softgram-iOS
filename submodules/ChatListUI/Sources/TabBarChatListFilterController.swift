@@ -8,6 +8,29 @@ import AccountContext
 import TelegramUIPreferences
 import TelegramCore
 
+public func chatListFolderItemsForNavigation(_ items: [(ChatListFilter, Int, Bool)], hideAllChats: Bool) -> [(ChatListFilter, Int, Bool)] {
+    guard hideAllChats else {
+        return items
+    }
+    let folders = items.filter { $0.0.id != 0 }
+    return folders.isEmpty ? items : folders
+}
+
+public func chatListFiltersReordered(_ filters: [ChatListFilter], ids: [Int32]) -> [ChatListFilter] {
+    var reordered = ids.compactMap { id in filters.first(where: { $0.id == id }) }
+    let reorderedIds = Set(reordered.map(\.id))
+    reordered.append(contentsOf: filters.filter { !reorderedIds.contains($0.id) })
+
+    // Keep the server position of All Chats when it is hidden from the folder strip.
+    if !reorderedIds.contains(0),
+       let originalIndex = filters.firstIndex(where: { $0.id == 0 }),
+       let newIndex = reordered.firstIndex(where: { $0.id == 0 }) {
+        let allChats = reordered.remove(at: newIndex)
+        reordered.insert(allChats, at: min(originalIndex, reordered.count))
+    }
+    return reordered
+}
+
 public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatListFilter, Int, Bool)]), NoError> {
     // A folder never names a secret chat. ChatListFilterPredicate resolves a secret chat's identity
     // to its associated cloud user, so including or excluding the user silently does the same to the

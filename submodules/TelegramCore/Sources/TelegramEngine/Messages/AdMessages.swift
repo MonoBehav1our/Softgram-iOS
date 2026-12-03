@@ -134,18 +134,41 @@ private class AdMessagesHistoryContextImpl {
         }
     }
 
-    private var isActivated: Bool = false
+    private var isActivated: Bool
+    private var adsEnabled = false
     private let disposable = MetaDisposable()
+    private let adsPreferenceDisposable = MetaDisposable()
     
     init(queue: Queue, account: Account, peerId: EnginePeer.Id, messageId: EngineMessage.Id?, activateManually: Bool) {
         self.queue = queue
         self.account = account
         self.peerId = peerId
         self.messageId = messageId
+        self.isActivated = !activateManually
 
-        self.stateValue = State(interPostInterval: nil, messages: [])
+        self.state.set(.single(State(interPostInterval: nil, messages: [])))
+        self.adsPreferenceDisposable.set((SoftgramSettings.systemAdsEnabled
+        |> deliverOn(queue)).start(next: { [weak self] enabled in
+            self?.updateAdsEnabled(enabled)
+        }))
+    }
 
-        if messageId == nil {
+    private func updateAdsEnabled(_ enabled: Bool) {
+        guard self.adsEnabled != enabled else {
+            return
+        }
+        self.adsEnabled = enabled
+        guard enabled else {
+            self.disposable.set(nil)
+            let empty = State(interPostInterval: nil, messages: [])
+            self.stateValue = nil
+            self.state.set(.single(empty))
+            return
+        }
+
+        if self.messageId == nil {
+            let account = self.account
+            let peerId = self.peerId
             self.state.set(CachedState.getCached(postbox: account.postbox, peerId: peerId)
             |> mapToSignal { cachedState -> Signal<State, NoError> in
                 if let cachedState = cachedState, cachedState.timestamp >= Int32(Date().timeIntervalSince1970) - 5 * 60 {
@@ -160,21 +183,28 @@ private class AdMessagesHistoryContextImpl {
             })
         }
 
-        if !activateManually {
-            self.activate()
+        if self.isActivated {
+            self.requestAds()
         }
     }
     
     deinit {
+        self.adsPreferenceDisposable.dispose()
         self.disposable.dispose()
         self.maskAsSeenDisposables.dispose()
     }
     
     func activate() {
-        if self.isActivated {
+        guard !self.isActivated else {
             return
         }
         self.isActivated = true
+        if self.adsEnabled {
+            self.requestAds()
+        }
+    }
+
+    private func requestAds() {
         
         let peerId = self.peerId
         let accountPeerId = self.account.peerId
@@ -227,7 +257,7 @@ private class AdMessagesHistoryContextImpl {
         
         self.disposable.set((signal
         |> deliverOn(self.queue)).start(next: { [weak self] interPostInterval, startDelay, betweenDelay, messages in
-            guard let strongSelf = self else {
+            guard let strongSelf = self, strongSelf.adsEnabled else {
                 return
             }
             strongSelf.stateValue = State(interPostInterval: interPostInterval, startDelay: startDelay, betweenDelay: betweenDelay, messages: messages)
@@ -235,6 +265,9 @@ private class AdMessagesHistoryContextImpl {
     }
 
     func markAsSeen(opaqueId: Data) {
+        guard self.adsEnabled else {
+            return
+        }
         let signal: Signal<Never, NoError> = self.account.network.request(Api.functions.messages.viewSponsoredMessage(randomId: Buffer(data: opaqueId)))
         |> `catch` { _ -> Signal<Api.Bool, NoError> in
             return .single(.boolFalse)
@@ -244,6 +277,9 @@ private class AdMessagesHistoryContextImpl {
     }
     
     func markAction(opaqueId: Data, media: Bool, fullscreen: Bool) {
+        guard self.adsEnabled else {
+            return
+        }
         _internal_markAdAction(account: self.account, opaqueId: opaqueId, media: media, fullscreen: fullscreen)
     }
     

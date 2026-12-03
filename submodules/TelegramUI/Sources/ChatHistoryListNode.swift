@@ -1655,6 +1655,12 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 
                 self.allAdMessages = (messages.first, [], 0)
             } else {
+                self.pendingDynamicAdMessages.removeAll()
+                self.pendingDynamicAdMessageInterval = nil
+                self.remainingDynamicAdMessageInterval = nil
+                self.remainingDynamicAdMessageDistance = nil
+                self.seenMessageIds.removeAll()
+
                 var adPeerName: String?
                 if let adAttribute = messages.first?.adAttribute, let parsedUrl = parseAdUrl(sharedContext: self.context.sharedContext, context: self.context, url: adAttribute.url), case let .peer(reference, _) = parsedUrl, case let .name(peerName) = reference {
                     adPeerName = peerName
@@ -3884,7 +3890,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                             continue
                         }
                         //TODO:loc optimize eviction
-                        if self.seenMessageIds.insert(messageId).inserted, let remainingDynamicAdMessageIntervalValue = self.remainingDynamicAdMessageInterval, let remainingDynamicAdMessageDistanceValue = self.remainingDynamicAdMessageDistance {
+                        if let remainingDynamicAdMessageIntervalValue = self.remainingDynamicAdMessageInterval, let remainingDynamicAdMessageDistanceValue = self.remainingDynamicAdMessageDistance, self.seenMessageIds.insert(messageId).inserted {
                             let itemHeight = itemNode.bounds.height
                             
                             let remainingDynamicAdMessageInterval = remainingDynamicAdMessageIntervalValue - 1

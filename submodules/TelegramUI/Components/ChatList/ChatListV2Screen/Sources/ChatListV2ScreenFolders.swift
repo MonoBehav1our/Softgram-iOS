@@ -43,9 +43,10 @@ extension ChatListV2Screen {
         return (combineLatest(queue: .mainQueue(),
             filterItems,
             self.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: accountPeerId)),
-            self.context.engine.data.get(TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: false))
+            self.context.engine.data.get(TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: false)),
+            SoftgramSettings.hideAllChatsTab
         )
-        |> deliverOnMainQueue).startStrict(next: { [weak self] countAndFilterItems, accountPeer, limits in
+        |> deliverOnMainQueue).startStrict(next: { [weak self] countAndFilterItems, accountPeer, limits, hideAllChats in
             guard let self else {
                 return
             }
@@ -56,7 +57,8 @@ extension ChatListV2Screen {
             var tabEntries: [ChatListFilterTabEntry] = []
             var items: [ChatListV2FolderId] = []
             var filters: [Int32: ChatListFilter] = [:]
-            for (filter, unreadCount, hasUnmutedUnread) in countAndFilterItems.1 {
+            let visibleItems = chatListFolderItemsForNavigation(countAndFilterItems.1, hideAllChats: hideAllChats)
+            for (filter, unreadCount, hasUnmutedUnread) in visibleItems {
                 switch filter {
                 case .allChats:
                     if let isPremium, !isPremium && tabEntries.count > 0 {
@@ -71,9 +73,9 @@ extension ChatListV2Screen {
                     filters[id] = filter
                 }
             }
-            let order = chatListV2FolderOrder(items: items, isPremium: isPremium)
+            let order = chatListV2FolderOrder(items: items, isPremium: isPremium, includeAllChats: !hideAllChats)
             let first: ChatListV2FolderId
-            switch countAndFilterItems.1.first?.0 ?? .allChats {
+            switch visibleItems.first?.0 ?? .allChats {
             case .allChats:
                 first = .all
             case let .filter(id, _, _, _):
@@ -86,7 +88,7 @@ extension ChatListV2Screen {
             let filtersLimit = isPremium == false ? limits.maxFoldersCount : nil
             let folders = ChatListV2FolderState(order: order, filters: filters, tabEntries: tabEntries, limit: filtersLimit)
 
-            if selectionChanged && wasInitialized {
+            if selectionChanged && wasInitialized && previousOrder.contains(selected) && previousOrder.contains(.all) == order.contains(.all) {
                 // The selected folder is gone: the tabs switch as a tap would, among the folders as they were (its page and
                 // neighbours stay, and the new one comes from its side); the new folders apply once it is current
                 // (`ChatListContainerNode.updateAvailableFilters`, CLCN:909-929). Only the latest emission's folders apply:
@@ -119,8 +121,8 @@ extension ChatListV2Screen {
         })
     }
 
-    /// The header's panels (`ChatListControllerNode.updateNavigationBar`, CLCN:1619-1783): the folder tabs when there is
-    /// more than one folder.
+    /// The header's panels (`ChatListControllerNode.updateNavigationBar`, CLCN:1619-1783), including tabs when there are
+    /// custom folders.
     func headerPanels(isTablet: Bool) -> AnyComponent<Empty>? {
         let presentationData = self.presentationData
         // The notice, the player and live locations (CLCN:1519-1617), on every list.
@@ -224,7 +226,7 @@ extension ChatListV2Screen {
             )
         }
 
-        guard let folders = self.shared.folders, folders.tabEntries.count > 1 else {
+        guard let folders = self.shared.folders, folders.tabEntries.contains(where: { $0.id != .all }) else {
             if panels.isEmpty {
                 return nil
             }
@@ -455,20 +457,7 @@ extension ChatListV2Screen {
         }
         if let reorderedFilterIds {
             let _ = (self.context.engine.peers.updateChatListFiltersInteractively { stateFilters in
-                var updatedFilters: [ChatListFilter] = []
-                for id in reorderedFilterIds {
-                    if let index = stateFilters.firstIndex(where: { $0.id == id }) {
-                        updatedFilters.append(stateFilters[index])
-                    }
-                }
-                updatedFilters.append(contentsOf: stateFilters.compactMap { filter -> ChatListFilter? in
-                    if !updatedFilters.contains(where: { $0.id == filter.id }) {
-                        return filter
-                    } else {
-                        return nil
-                    }
-                })
-                return updatedFilters
+                return chatListFiltersReordered(stateFilters, ids: reorderedFilterIds)
             }
             |> deliverOnMainQueue).startStandalone(completed: {
                 completion()
