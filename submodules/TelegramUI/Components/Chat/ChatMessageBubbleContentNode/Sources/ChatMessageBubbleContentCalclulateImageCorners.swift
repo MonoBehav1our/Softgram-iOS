@@ -160,8 +160,8 @@ public func chatMessageBubbleImageContentCorners(relativeContentPosition positio
             }
     }
     
-    // Bubble mode off: nothing has a tail, so media keeps a plain corner where the tail would join.
-    if !chatPresentationData.chatBubbleCorners.bubbleMode {
+    // Media keeps a rounded corner where the tail would join.
+    if !chatPresentationData.chatBubbleCorners.bubbleMode || chatPresentationData.chatBubbleCorners.hideTails {
         func untailed(_ corner: ImageCorner) -> ImageCorner {
             if case let .Tail(radius, _) = corner {
                 return .Corner(radius)

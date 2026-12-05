@@ -170,13 +170,6 @@ extension ChatListV2Screen {
         guard case .chatList = self.location, let componentView = self.chatListHeaderView() else {
             return
         }
-        componentView.storyComposeAction = { [weak self] offset in
-            guard let self else {
-                return
-            }
-            self.openStoryCamera(fromList: true, gesturePullOffset: offset)
-        }
-
         componentView.storyPeerAction = { [weak self] peer in
             guard let self else {
                 return
@@ -519,7 +512,7 @@ extension ChatListV2Screen {
     }
 
 
-    func openStoryCamera(fromList: Bool, gesturePullOffset: CGFloat? = nil, sourceView: UIView? = nil) {
+    func openStoryCamera(fromList: Bool, sourceView: UIView? = nil) {
         guard !self.context.isFrozen else {
             let controller = self.context.sharedContext.makeAccountFreezeInfoScreen(context: self.context)
             self.push(controller)
@@ -650,9 +643,9 @@ extension ChatListV2Screen {
                 if let (transitionView, _) = componentView.storyPeerListView()?.transitionViewForItem(peerId: self.context.account.peerId) {
                     cameraTransitionIn = StoryCameraTransitionIn(
                         sourceView: transitionView,
-                        sourceRect: gesturePullOffset.flatMap({ transitionView.bounds.offsetBy(dx: -$0, dy: 0) }) ?? transitionView.bounds,
+                        sourceRect: transitionView.bounds,
                         sourceCornerRadius: transitionView.bounds.height * 0.5,
-                        useFillAnimation: gesturePullOffset != nil
+                        useFillAnimation: false
                     )
                 }
             } else {
@@ -729,47 +722,6 @@ extension ChatListV2Screen {
                     crossfadeStoryPeers: true
                 )))
             }
-        }
-    }
-
-    // The first folder's rightward drag opens the story camera and the camera follows the finger (CLC:6656-6703).
-
-    var hasStoryCameraTransition: Bool {
-        return self.storyCameraTransitionInCoordinator != nil
-    }
-
-    func storyCameraPanGestureChanged(transitionFraction: CGFloat) {
-        guard let rootController = self.context.sharedContext.mainWindow?.viewController as? TelegramRootControllerInterface else {
-            return
-        }
-        let coordinator: StoryCameraTransitionInCoordinator?
-        if let current = self.storyCameraTransitionInCoordinator {
-            coordinator = current
-        } else {
-            coordinator = rootController.openStoryCamera(mode: .photo, customTarget: nil, resumeLiveStream: false, transitionIn: nil, transitionedIn: {}, transitionOut: self.storyCameraTransitionOut())
-            self.storyCameraTransitionInCoordinator = coordinator
-        }
-        coordinator?.updateTransitionProgress(transitionFraction)
-    }
-
-    func storyCameraPanGestureEnded(transitionFraction: CGFloat, velocity: CGFloat) {
-        if let coordinator = self.storyCameraTransitionInCoordinator {
-            coordinator.completeWithTransitionProgressAndVelocity(transitionFraction, velocity)
-            self.storyCameraTransitionInCoordinator = nil
-        }
-    }
-
-    var isStoryPostingAvailable: Bool {
-        guard !self.context.isFrozen else {
-            return false
-        }
-        switch self.storyPostingAvailability {
-        case .enabled:
-            return true
-        case .premium:
-            return self.isPremium
-        case .disabled:
-            return false
         }
     }
 
@@ -920,7 +872,7 @@ extension ChatListV2Screen {
         self.openStories(peerId: peerId, completion: { _ in })
     }
 
-    public func openStories(peerId: EnginePeer.Id, completion: @escaping (StoryContainerScreen) -> Void = { _ in }) {
+    public func openStories(peerId: EnginePeer.Id, openCameraIfEmpty: Bool = true, completion: @escaping (StoryContainerScreen) -> Void = { _ in }) {
         // Opened from the expanded strip, the strip keeps its order while the stories are viewed (CLC:4264-4268).
         if self.componentView?.headerHost?.headerView?.storiesUnlocked == true {
             self.shared.shouldFixStoryOrder = true
@@ -1041,59 +993,71 @@ extension ChatListV2Screen {
             }
 
             if peerId == self.context.account.peerId, storyContentState.slice == nil {
-                self.openStoryCamera(fromList: true)
+                if openCameraIfEmpty {
+                    self.openStoryCamera(fromList: true)
+                }
                 return
             }
 
-            var transitionIn: StoryContainerScreen.TransitionIn?
-            if let navigationBarView = self.componentView?.headerHost?.headerView {
-                if navigationBarView.storiesUnlocked {
-                    if let componentView = self.chatListHeaderView() {
-                        if let (transitionView, _) = componentView.storyPeerListView()?.transitionViewForItem(peerId: peerId) {
-                            transitionIn = StoryContainerScreen.TransitionIn(
-                                sourceView: transitionView,
-                                sourceRect: transitionView.bounds,
-                                sourceCornerRadius: transitionView.bounds.height * 0.5,
-                                sourceIsAvatar: true
-                            )
-                        }
-                    }
-                }
+            guard let slice = storyContentState.slice else {
+                return
             }
-
-            let storyContainerScreen = StoryContainerScreen(
-                context: self.context,
-                content: storyContent,
-                transitionIn: transitionIn,
-                transitionOut: { [weak self] peerId, _ in
-                    guard let self else {
-                        return nil
-                    }
-
-                    if let navigationBarView = self.componentView?.headerHost?.headerView {
-                        if navigationBarView.storiesUnlocked {
-                            if let componentView = self.chatListHeaderView() {
-                                if let (transitionView, transitionContentView) = componentView.storyPeerListView()?.transitionViewForItem(peerId: peerId) {
-                                    return StoryContainerScreen.TransitionOut(
-                                        destinationView: transitionView,
-                                        transitionView: transitionContentView,
-                                        destinationRect: transitionView.bounds,
-                                        destinationCornerRadius: transitionView.bounds.height * 0.5,
-                                        destinationIsAvatar: true,
-                                        completed: {}
-                                    )
-                                }
+            StoryContainerScreen.confirmGhostModeBeforeOpening(context: self.context, peerId: slice.item.id.peerId, parentController: self) { [weak self] in
+                guard let self else {
+                    return nil
+                }
+                var transitionIn: StoryContainerScreen.TransitionIn?
+                if let navigationBarView = self.componentView?.headerHost?.headerView {
+                    if navigationBarView.storiesUnlocked {
+                        if let componentView = self.chatListHeaderView() {
+                            if let (transitionView, _) = componentView.storyPeerListView()?.transitionViewForItem(peerId: peerId) {
+                                transitionIn = StoryContainerScreen.TransitionIn(
+                                    sourceView: transitionView,
+                                    sourceRect: transitionView.bounds,
+                                    sourceCornerRadius: transitionView.bounds.height * 0.5,
+                                    sourceIsAvatar: true
+                                )
                             }
                         }
                     }
-
-                    return nil
                 }
-            )
-            if let componentView = self.chatListHeaderView() {
-                componentView.storyPeerListView()?.setPreviewedItem(signal: storyContainerScreen.focusedItem)
+
+                let storyContainerScreen = StoryContainerScreen(
+                    context: self.context,
+                    content: storyContent,
+                    transitionIn: transitionIn,
+                    transitionOut: { [weak self] peerId, _ in
+                        guard let self else {
+                            return nil
+                        }
+
+                        if let navigationBarView = self.componentView?.headerHost?.headerView {
+                            if navigationBarView.storiesUnlocked {
+                                if let componentView = self.chatListHeaderView() {
+                                    if let (transitionView, transitionContentView) = componentView.storyPeerListView()?.transitionViewForItem(peerId: peerId) {
+                                        return StoryContainerScreen.TransitionOut(
+                                            destinationView: transitionView,
+                                            transitionView: transitionContentView,
+                                            destinationRect: transitionView.bounds,
+                                            destinationCornerRadius: transitionView.bounds.height * 0.5,
+                                            destinationIsAvatar: true,
+                                            completed: {}
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        return nil
+                    }
+                )
+                if let componentView = self.chatListHeaderView() {
+                    componentView.storyPeerListView()?.setPreviewedItem(signal: storyContainerScreen.focusedItem)
+                }
+                self.push(storyContainerScreen)
+                completion(storyContainerScreen)
+                return storyContainerScreen
             }
-            self.push(storyContainerScreen)
         })
     }
 

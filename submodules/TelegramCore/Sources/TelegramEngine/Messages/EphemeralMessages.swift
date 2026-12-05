@@ -215,6 +215,19 @@ private func preparedEphemeralMessageSend(account: Account, messageId: MessageId
         guard (messageId.namespace == Namespaces.Message.EphemeralLocal || messageId.namespace == Namespaces.Message.WelcomeMessageLocal), let currentMessage = transaction.getMessage(messageId), let outgoingAttribute = currentMessage.attributes.first(where: { $0 is EphemeralOutgoingMessageAttribute }) as? EphemeralOutgoingMessageAttribute, outgoingAttribute.randomId != 0, let peer = transaction.getPeer(messageId.peerId), let inputPeer = apiInputPeer(peer) else {
             return nil
         }
+        if !outgoingAttribute.isWelcomeTemplate {
+            if SoftgramSettings.usesGhostModeScheduling {
+                if outgoingAttribute.state == .sending {
+                    transaction.updateMessage(messageId, update: { currentMessage in
+                        return .update(ephemeralOutgoingStoreMessageWithUpdatedState(currentMessage, state: .failed))
+                    })
+                }
+                return nil
+            }
+            guard setSending || outgoingAttribute.state == .sending else {
+                return nil
+            }
+        }
         let inputUser: Api.InputUser
         if outgoingAttribute.isWelcomeTemplate {
             inputUser = .inputUserEmpty
@@ -527,6 +540,9 @@ private func performPreparedEphemeralMessageSend(account: Account, prepared: Pre
         }
         |> mapToSignal { result -> Signal<MessageId?, NoError> in
             if let result {
+                if !prepared.isWelcomeTemplate {
+                    account.stateManager.refreshAutomaticOffline(.outgoingMessage)
+                }
                 if let message = outgoingEphemeralMessage(from: result, prepared: prepared, accountPeerId: account.peerId) {
                     if prepared.isWelcomeTemplate {
                         let remainingUpdates = message.id.flatMap { updatesWithoutWelcomeMessage(result, messageId: $0) }
@@ -552,7 +568,21 @@ private func performPreparedEphemeralMessageSend(account: Account, prepared: Pre
 }
 
 func _internal_sendEphemeralOutgoingMessage(account: Account, messageId: MessageId) -> Signal<MessageId?, NoError> {
-    return preparedEphemeralMessageSend(account: account, messageId: messageId, setSending: false)
+    return account.postbox.transaction { transaction -> Int64? in
+        return transaction.getMessage(messageId)?.attributes.lazy.compactMap { ($0 as? OutgoingMessageInfoAttribute)?.sendNotBefore }.first
+    }
+    |> mapToSignal { sendNotBefore -> Signal<Void, NoError> in
+        if let sendNotBefore {
+            let remaining = Double(sendNotBefore) / 1000.0 - Date().timeIntervalSince1970
+            if remaining > 0 {
+                return .single(Void()) |> delay(remaining, queue: .concurrentDefaultQueue())
+            }
+        }
+        return .single(Void())
+    }
+    |> mapToSignal { _ in
+        return preparedEphemeralMessageSend(account: account, messageId: messageId, setSending: false)
+    }
     |> mapToSignal { prepared -> Signal<MessageId?, NoError> in
         guard let prepared else {
             return .single(nil)

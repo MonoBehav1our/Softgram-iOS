@@ -327,6 +327,7 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
     public let requestMessageUpdate: (EngineMessage.Id, Bool, ControlledTransition?) -> Void
     /// Synchronous editability predicate for rich-text checkbox toggling (bridges the
     /// internal `canEditMessage`, which the component module cannot call). Mirrors `canSetupReply`.
+    public let editMessageOnDoubleTap: (EngineRawMessage) -> Bool
     public let canEditMessageRichText: (EngineRawMessage) -> Bool
     /// Toggle a rich-message checklist checkbox at `path` to `value` and persist via an edit.
     public let toggleMessageRichTextCheckbox: (EngineMessage.Id, [Int], Bool) -> Void
@@ -539,6 +540,7 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
         updateChatLocationThread: @escaping (Int64?, ChatControllerAnimateInnerChatSwitchDirection?) -> Void,
         requestToggleTodoMessageItem: @escaping (EngineMessage.Id, Int32, Bool) -> Void,
         displayTodoToggleUnavailable: @escaping (EngineMessage.Id) -> Void,
+        editMessageOnDoubleTap: @escaping (EngineRawMessage) -> Bool = { _ in false },
         canEditMessageRichText: @escaping (EngineRawMessage) -> Bool = { _ in false },
         toggleMessageRichTextCheckbox: @escaping (EngineMessage.Id, [Int], Bool) -> Void = { _, _, _ in },
         translateRichMessage: @escaping (EngineMessage.Id, InstantPage, Bool) -> Void = { _, _, _ in },
@@ -663,6 +665,7 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
         self.openMessageFeeException = openMessageFeeException
         
         self.requestMessageUpdate = requestMessageUpdate
+        self.editMessageOnDoubleTap = editMessageOnDoubleTap
         self.canEditMessageRichText = canEditMessageRichText
         self.toggleMessageRichTextCheckbox = toggleMessageRichTextCheckbox
         self.translateRichMessage = translateRichMessage

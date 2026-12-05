@@ -4,6 +4,7 @@ import TelegramPresentationData
 import DeviceAccess
 
 enum ApplicationShortcutItemType: String {
+    case openAsGhost
     case search
     case compose
     case camera
@@ -23,6 +24,8 @@ extension ApplicationShortcutItem {
     func shortcutItem() -> UIApplicationShortcutItem {
         let icon: UIApplicationShortcutIcon
         switch self.type {
+            case .openAsGhost:
+                icon = UIApplicationShortcutIcon(systemImageName: "eye.slash")
             case .search:
                 icon = UIApplicationShortcutIcon(type: .search)
             case .compose:
@@ -41,19 +44,17 @@ extension ApplicationShortcutItem {
 }
 
 func applicationShortcutItems(strings: PresentationStrings, otherAccountName: String?) -> [ApplicationShortcutItem] {
+    let accountOrIcon: ApplicationShortcutItem
     if let otherAccountName = otherAccountName {
-        return [
-            ApplicationShortcutItem(type: .search, title: strings.Common_Search, subtitle: nil),
-            ApplicationShortcutItem(type: .compose, title: strings.Compose_NewMessage, subtitle: nil),
-            ApplicationShortcutItem(type: .savedMessages, title: strings.Conversation_SavedMessages, subtitle: nil),
-            ApplicationShortcutItem(type: .account, title: strings.Shortcut_SwitchAccount, subtitle: otherAccountName)
-        ]
+        accountOrIcon = ApplicationShortcutItem(type: .account, title: strings.Shortcut_SwitchAccount, subtitle: otherAccountName)
     } else {
-        return [
-            ApplicationShortcutItem(type: .search, title: strings.Common_Search, subtitle: nil),
-            ApplicationShortcutItem(type: .compose, title: strings.Compose_NewMessage, subtitle: nil),
-            ApplicationShortcutItem(type: .savedMessages, title: strings.Conversation_SavedMessages, subtitle: nil),
-            ApplicationShortcutItem(type: .appIcon, title: strings.Shortcut_AppIcon, subtitle: nil)
-        ]
+        accountOrIcon = ApplicationShortcutItem(type: .appIcon, title: strings.Shortcut_AppIcon, subtitle: nil)
     }
+
+    return [
+        ApplicationShortcutItem(type: .openAsGhost, title: "Open as Ghost", subtitle: nil),
+        ApplicationShortcutItem(type: .search, title: strings.Common_Search, subtitle: nil),
+        ApplicationShortcutItem(type: .savedMessages, title: strings.Conversation_SavedMessages, subtitle: nil),
+        accountOrIcon
+    ]
 }

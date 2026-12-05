@@ -258,7 +258,7 @@ private final class BubbleSettingsControllerNode: ASDisplayNode, ASScrollViewDel
     }
     
     func updatePresentationThemeSettings(_ presentationThemeSettings: PresentationThemeSettings) {
-        let chatBubbleCorners = PresentationChatBubbleCorners(settings: presentationThemeSettings.chatBubbleSettings)
+        let chatBubbleCorners = PresentationChatBubbleCorners(settings: presentationThemeSettings.chatBubbleSettings, hideTails: self.presentationData.chatBubbleCorners.hideTails)
         
         self.presentationData = self.presentationData.withChatBubbleCorners(chatBubbleCorners)
         self.toolbarNode.updatePresentationData(presentationData: self.presentationData)

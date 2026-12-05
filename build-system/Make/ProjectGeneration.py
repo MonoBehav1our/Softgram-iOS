@@ -20,6 +20,7 @@ def generate_xcodeproj(build_environment: BuildEnvironment, disable_extensions, 
     if target_name == 'Telegram':
         if disable_extensions:
             app_flags.append('--//Telegram:disableExtensions')
+            app_flags.append('--//Telegram:enableShareExtension')
         if disable_provisioning_profiles:
             generator_target = 'Telegram:Telegram_simulator_xcodeproj'
             app_flags.append('--//Telegram:disableProvisioningProfiles')

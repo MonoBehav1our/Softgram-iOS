@@ -161,6 +161,14 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     public var subChatRemovalUndone: ((EnginePeer.Id, Int64) -> Void)?
     /// Hosted by the chat side list: compact inline rows, an "All Messages" row, a rounded highlight.
     public let isSideList: Bool
+
+    var showsInlineSearch: Bool {
+        return self.location != .chatList(groupId: .root) || self.isSideList || self.previewing
+    }
+
+    var searchScrollHeight: CGFloat {
+        return self.showsInlineSearch ? ChatListNavigationBar.searchScrollHeight : 0.0
+    }
     /// A forum's side list: its most used topic icons (layer 234's `top_icons`), shown as tags under the header's
     /// search; empty while unknown or when the forum has none.
     private(set) var sideListTopicIconFileIds: [Int64] = []
@@ -432,16 +440,18 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                         self.tabBarItem.animationOffset = CGPoint(x: 0.0, y: UIScreenPixel)
                     }
                     
-                    self.primaryContext?.leftButton = NavigationBarComponent.Button(id: "edit",
-                        content: .text(title: self.presentationData.strings.Common_Edit, isBold: false),
-                        action: { [weak self] _ in
-                            self?.editPressed()
-                        }
+                    self.primaryContext?.ghostModeButton = ChatListHeaderComponent.ghostModeButton(
+                        enabled: SoftgramSettings.currentGhostMode.contains(.enabled)
                     )
+                    self.primaryContext?.leftButton = ChatListHeaderComponent.proxyButton(theme: self.presentationData.theme, strings: self.presentationData.strings, status: .available) { [weak self] in
+                        guard let self else {
+                            return
+                        }
+                        (self.navigationController as? NavigationController)?.pushViewController(self.context.sharedContext.makeProxySettingsController(context: self.context))
+                    }
                     
                     self.primaryContext?.rightButton = NavigationBarComponent.Button(id: "compose",
                         content: .icon(imageName: "Chat List/ComposeIcon"),
-                        tint: .accent,
                         action: { [weak self] _ in
                             self?.composePressed()
                         }
@@ -497,9 +507,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                 case let .known(offset):
                     let isFirstFilter = strongSelf.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter == strongSelf.chatListDisplayNode.mainContainerNode.availableFilters.first?.filter
                     
-                    if offset <= ChatListNavigationBar.searchScrollHeight + 1.0 && strongSelf.chatListDisplayNode.inlineStackContainerNode != nil {
+                    if offset <= strongSelf.searchScrollHeight + 1.0 && strongSelf.chatListDisplayNode.inlineStackContainerNode != nil {
                         strongSelf.setInlineChatList(location: nil)
-                    } else if offset <= ChatListNavigationBar.searchScrollHeight + 1.0 && !isFirstFilter {
+                    } else if offset <= strongSelf.searchScrollHeight + 1.0 && !isFirstFilter {
                         let firstFilter = strongSelf.chatListDisplayNode.effectiveContainerNode.availableFilters.first ?? .all
                         let targetTab: ChatListFilterTabEntryId
                         switch firstFilter {
@@ -2796,6 +2806,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                 titleComponent: primaryContext.chatTitleComponent.flatMap { AnyComponent<Empty>($0) },
                 chatListTitle: primaryContext.chatListTitle,
                 leftButton: primaryContext.leftButton,
+                additionalLeftButton: primaryContext.ghostModeButton,
                 rightButtons: primaryContext.rightButtons,
                 backPressed: displayBackButton ? { [weak self] in
                     guard let self else {
@@ -2874,7 +2885,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     }
     
     private weak var storyCameraTooltip: TooltipScreen?
-    fileprivate func openStoryCamera(fromList: Bool, gesturePullOffset: CGFloat? = nil, sourceView: UIView? = nil) {
+    fileprivate func openStoryCamera(fromList: Bool, sourceView: UIView? = nil) {
         guard !self.context.isFrozen else {
             let controller = self.context.sharedContext.makeAccountFreezeInfoScreen(context: self.context)
             self.push(controller)
@@ -3005,9 +3016,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                 if let (transitionView, _) = componentView.storyPeerListView()?.transitionViewForItem(peerId: self.context.account.peerId) {
                     cameraTransitionIn = StoryCameraTransitionIn(
                         sourceView: transitionView,
-                        sourceRect: gesturePullOffset.flatMap({ transitionView.bounds.offsetBy(dx: -$0, dy: 0) }) ?? transitionView.bounds,
+                        sourceRect: transitionView.bounds,
                         sourceCornerRadius: transitionView.bounds.height * 0.5,
-                        useFillAnimation: gesturePullOffset != nil
+                        useFillAnimation: false
                     )
                 }
             } else {
@@ -3083,13 +3094,6 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         }
         
         if case .chatList = self.location, let componentView = self.chatListHeaderView() {
-            componentView.storyComposeAction = { [weak self] offset in
-                guard let self else {
-                    return
-                }
-                self.openStoryCamera(fromList: true, gesturePullOffset: offset)
-            }
-            
             componentView.storyPeerAction = { [weak self] peer in
                 guard let self else {
                     return
@@ -3489,6 +3493,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     @objc func editPressed() {
         if self.secondaryContext == nil {
             if case .chatList(.root) = self.chatListDisplayNode.effectiveContainerNode.location {
+                self.effectiveContext?.ghostModeButton = nil
+                self.effectiveContext?.rightButton = nil
+                self.effectiveContext?.storyButton = nil
                 self.effectiveContext?.leftButton = NavigationBarComponent.Button(id: "done",
                     content: .text(title: self.presentationData.strings.Common_Done, isBold: true),
                     action: { [weak self] _ in
@@ -4284,7 +4291,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         self.openStories(peerId: peerId, completion: { _ in })
     }
     
-    public func openStories(peerId: EnginePeer.Id, completion: @escaping (StoryContainerScreen) -> Void = { _ in }) {
+    public func openStories(peerId: EnginePeer.Id, openCameraIfEmpty: Bool = true, completion: @escaping (StoryContainerScreen) -> Void = { _ in }) {
         if let navigationBarView = self.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View {
             if navigationBarView.storiesUnlocked {
                 self.shouldFixStorySubscriptionOrder = true
@@ -4406,59 +4413,71 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             }
             
             if peerId == self.context.account.peerId, storyContentState.slice == nil {
-                self.openStoryCamera(fromList: true)
+                if openCameraIfEmpty {
+                    self.openStoryCamera(fromList: true)
+                }
                 return
             }
             
-            var transitionIn: StoryContainerScreen.TransitionIn?
-            if let navigationBarView = self.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View {
-                if navigationBarView.storiesUnlocked {
-                    if let componentView = self.chatListHeaderView() {
-                        if let (transitionView, _) = componentView.storyPeerListView()?.transitionViewForItem(peerId: peerId) {
-                            transitionIn = StoryContainerScreen.TransitionIn(
-                                sourceView: transitionView,
-                                sourceRect: transitionView.bounds,
-                                sourceCornerRadius: transitionView.bounds.height * 0.5,
-                                sourceIsAvatar: true
-                            )
-                        }
-                    }
-                }
+            guard let slice = storyContentState.slice else {
+                return
             }
-            
-            let storyContainerScreen = StoryContainerScreen(
-                context: self.context,
-                content: storyContent,
-                transitionIn: transitionIn,
-                transitionOut: { [weak self] peerId, _ in
-                    guard let self else {
-                        return nil
-                    }
-                    
-                    if let navigationBarView = self.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View {
-                        if navigationBarView.storiesUnlocked {
-                            if let componentView = self.chatListHeaderView() {
-                                if let (transitionView, transitionContentView) = componentView.storyPeerListView()?.transitionViewForItem(peerId: peerId) {
-                                    return StoryContainerScreen.TransitionOut(
-                                        destinationView: transitionView,
-                                        transitionView: transitionContentView,
-                                        destinationRect: transitionView.bounds,
-                                        destinationCornerRadius: transitionView.bounds.height * 0.5,
-                                        destinationIsAvatar: true,
-                                        completed: {}
-                                    )
-                                }
+            StoryContainerScreen.confirmGhostModeBeforeOpening(context: self.context, peerId: slice.item.id.peerId, parentController: self) { [weak self] in
+                guard let self else {
+                    return nil
+                }
+                var transitionIn: StoryContainerScreen.TransitionIn?
+                if let navigationBarView = self.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View {
+                    if navigationBarView.storiesUnlocked {
+                        if let componentView = self.chatListHeaderView() {
+                            if let (transitionView, _) = componentView.storyPeerListView()?.transitionViewForItem(peerId: peerId) {
+                                transitionIn = StoryContainerScreen.TransitionIn(
+                                    sourceView: transitionView,
+                                    sourceRect: transitionView.bounds,
+                                    sourceCornerRadius: transitionView.bounds.height * 0.5,
+                                    sourceIsAvatar: true
+                                )
                             }
                         }
                     }
-                    
-                    return nil
                 }
-            )
-            if let componentView = self.chatListHeaderView() {
-                componentView.storyPeerListView()?.setPreviewedItem(signal: storyContainerScreen.focusedItem)
+            
+                let storyContainerScreen = StoryContainerScreen(
+                    context: self.context,
+                    content: storyContent,
+                    transitionIn: transitionIn,
+                    transitionOut: { [weak self] peerId, _ in
+                        guard let self else {
+                            return nil
+                        }
+                    
+                        if let navigationBarView = self.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View {
+                            if navigationBarView.storiesUnlocked {
+                                if let componentView = self.chatListHeaderView() {
+                                    if let (transitionView, transitionContentView) = componentView.storyPeerListView()?.transitionViewForItem(peerId: peerId) {
+                                        return StoryContainerScreen.TransitionOut(
+                                            destinationView: transitionView,
+                                            transitionView: transitionContentView,
+                                            destinationRect: transitionView.bounds,
+                                            destinationCornerRadius: transitionView.bounds.height * 0.5,
+                                            destinationIsAvatar: true,
+                                            completed: {}
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    
+                        return nil
+                    }
+                )
+                if let componentView = self.chatListHeaderView() {
+                    componentView.storyPeerListView()?.setPreviewedItem(signal: storyContainerScreen.focusedItem)
+                }
+                self.push(storyContainerScreen)
+                completion(storyContainerScreen)
+                return storyContainerScreen
             }
-            self.push(storyContainerScreen)
         })
     }
     
@@ -6600,70 +6619,6 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         let contextController = makeContextController(presentationData: presentationData, source: .reference(AdsInfoContextReferenceContentSource(controller: controller, sourceView: referenceView, insets: .zero, contentInsets: .zero)), items: .single(ContextController.Items(content: .list(actions))), gesture: nil)
         controller.presentInGlobalOverlay(contextController)
     }
-    
-    private var storyCameraTransitionInCoordinator: StoryCameraTransitionInCoordinator?
-    var hasStoryCameraTransition: Bool {
-        return self.storyCameraTransitionInCoordinator != nil
-    }
-    func storyCameraPanGestureChanged(transitionFraction: CGFloat) {
-        guard let rootController = self.context.sharedContext.mainWindow?.viewController as? TelegramRootControllerInterface else {
-            return
-        }
-            
-        let coordinator: StoryCameraTransitionInCoordinator?
-        if let current = self.storyCameraTransitionInCoordinator {
-            coordinator = current
-        } else {
-            coordinator = rootController.openStoryCamera(mode: .photo, customTarget: nil, resumeLiveStream: false, transitionIn: nil, transitionedIn: {}, transitionOut: { [weak self] target, _ in
-                guard let self, let target else {
-                    return nil
-                }
-                if let componentView = self.chatListHeaderView() {
-                    let peerId: EnginePeer.Id?
-                    switch target {
-                    case .myStories:
-                        peerId = self.context.account.peerId
-                    case let .peer(id):
-                        peerId = id
-                    case .botPreview:
-                        peerId = nil
-                    }
-                    
-                    if let peerId, let (transitionView, _) = componentView.storyPeerListView()?.transitionViewForItem(peerId: peerId) {
-                        return StoryCameraTransitionOut(
-                            destinationView: transitionView,
-                            destinationRect: transitionView.bounds,
-                            destinationCornerRadius: transitionView.bounds.height * 0.5
-                        )
-                    }
-                }
-                return nil
-            })
-            self.storyCameraTransitionInCoordinator = coordinator
-        }
-        coordinator?.updateTransitionProgress(transitionFraction)
-    }
-    
-    func storyCameraPanGestureEnded(transitionFraction: CGFloat, velocity: CGFloat) {
-        if let coordinator = self.storyCameraTransitionInCoordinator {
-            coordinator.completeWithTransitionProgressAndVelocity(transitionFraction, velocity)
-            self.storyCameraTransitionInCoordinator = nil
-        }
-    }
-    
-    var isStoryPostingAvailable: Bool {
-        guard !self.context.isFrozen else {
-            return false
-        }
-        switch self.storyPostingAvailability {
-        case .enabled:
-            return true
-        case .premium:
-            return self.isPremium
-        case .disabled:
-            return false
-        }
-    }
 }
 
 /// The Chats tab icon's long-press menu, shared by both chat list screens (`tabBarItemContextAction`): Edit Folders (Add
@@ -7173,8 +7128,8 @@ private final class ChatListLocationContext {
     private(set) var chatListTitle: NetworkStatusTitle?
     
     var leftButton: NavigationBarComponent.Button?
+    var ghostModeButton: NavigationBarComponent.Button?
     var rightButton: NavigationBarComponent.Button?
-    var proxyButton: NavigationBarComponent.Button?
     var storyButton: NavigationBarComponent.Button?
     
     var rightButtons: [NavigationBarComponent.Button] {
@@ -7187,9 +7142,6 @@ private final class ChatListLocationContext {
             result.append(storyButton)
         }
         #endif
-        if let proxyButton = self.proxyButton {
-            result.append(proxyButton)
-        }
         return result
     }
     
@@ -7310,8 +7262,8 @@ private final class ChatListLocationContext {
                     isReorderingTabs,
                     peerStatus,
                     parentController.updatedPresentationData.1,
-                    storyPostingAvailable
-                ).startStrict(next: { [weak self] networkState, proxy, passcode, stateAndFilterId, isReorderingTabs, peerStatus, presentationData, storyPostingAvailable in
+                    combineLatest(storyPostingAvailable, SoftgramSettings.ghostModeHides(.enabled))
+                ).startStrict(next: { [weak self] networkState, proxy, passcode, stateAndFilterId, isReorderingTabs, peerStatus, presentationData, storyPostingAndGhostMode in
                     guard let self else {
                         return
                     }
@@ -7324,7 +7276,8 @@ private final class ChatListLocationContext {
                         isReorderingTabs: isReorderingTabs,
                         peerStatus: peerStatus,
                         presentationData: presentationData,
-                        storyPostingAvailable: storyPostingAvailable
+                        storyPostingAvailable: storyPostingAndGhostMode.0,
+                        ghostModeEnabled: storyPostingAndGhostMode.1
                     )
                 })
             } else {
@@ -7594,8 +7547,10 @@ private final class ChatListLocationContext {
         isReorderingTabs: Bool,
         peerStatus: NetworkStatusTitle.Status?,
         presentationData: PresentationData,
-        storyPostingAvailable: Bool
+        storyPostingAvailable: Bool,
+        ghostModeEnabled: Bool
     ) {
+        self.ghostModeButton = nil
         let defaultTitle: String
         switch location {
         case let .chatList(groupId):
@@ -7617,7 +7572,12 @@ private final class ChatListLocationContext {
             if case .chatList(.root) = self.location {
                 self.rightButton = nil
                 self.storyButton = nil
-                self.proxyButton = nil
+                self.leftButton = NavigationBarComponent.Button(id: "done",
+                    content: .text(title: presentationData.strings.Common_Done, isBold: true),
+                    action: { [weak self] _ in
+                        self?.parentController?.donePressed()
+                    }
+                )
             }
             let title = !stateAndFilterId.state.selectedPeerIds.isEmpty ? presentationData.strings.ChatList_SelectedChats(Int32(stateAndFilterId.state.selectedPeerIds.count)) : defaultTitle
             
@@ -7633,7 +7593,6 @@ private final class ChatListLocationContext {
             if case .chatList(.root) = self.location {
                 self.rightButton = nil
                 self.storyButton = nil
-                self.proxyButton = nil
             }
             self.leftButton = NavigationBarComponent.Button(id: "done",
                 content: .text(title: presentationData.strings.Common_Done, isBold: true),
@@ -7664,47 +7623,14 @@ private final class ChatListLocationContext {
             if case .chatList(.root) = self.location {
                 isRoot = true
                 
-                if isReorderingTabs {
-                    self.rightButton = NavigationBarComponent.Button(id: "done",
-                        content: .text(title: presentationData.strings.Common_Done, isBold: true),
-                        action: { [weak self] _ in
-                            self?.parentController?.editPressed()
-                        }
-                    )
-                } else {
-                    self.rightButton = NavigationBarComponent.Button(id: "compose",
-                        content: .icon(imageName: "Chat List/ComposeIcon"),
-                        tint: .accent,
-                        action: { [weak self] _ in
-                            self?.parentController?.composePressed()
-                        }
-                    )
-                }
-                
-                if isReorderingTabs {
-                    self.leftButton = NavigationBarComponent.Button(id: "done",
-                        content: .text(title: presentationData.strings.Common_Done, isBold: true),
-                        action: { [weak self] _ in
-                            let _ = self?.parentController?.reorderingDonePressed()
-                        }
-                    )
-                } else {
-                    if stateAndFilterId.state.editing {
-                        self.leftButton = NavigationBarComponent.Button(id: "done",
-                            content: .text(title: presentationData.strings.Common_Done, isBold: true),
-                            action: { [weak self] _ in
-                                self?.parentController?.donePressed()
-                            }
-                        )
-                    } else {
-                        self.leftButton = NavigationBarComponent.Button(id: "edit",
-                            content: .text(title: presentationData.strings.Common_Edit, isBold: false),
-                            action: { [weak self] _ in
-                                self?.parentController?.editPressed()
-                            }
-                        )
+                self.rightButton = NavigationBarComponent.Button(id: "compose",
+                    content: .icon(imageName: "Chat List/ComposeIcon"),
+                    action: { [weak self] _ in
+                        self?.parentController?.composePressed()
                     }
-                }
+                )
+
+                self.ghostModeButton = ChatListHeaderComponent.ghostModeButton(enabled: ghostModeEnabled)
                 
                 if storyPostingAvailable {
                     self.storyButton = NavigationBarComponent.Button(id: "story",
@@ -7760,39 +7686,21 @@ private final class ChatListLocationContext {
                 titleContent = NetworkStatusTitle(text: defaultTitle, activity: false, hasProxy: isRoot && hasProxy, connectsViaProxy: connectsViaProxy, isPasscodeSet: isRoot && isPasscodeSet, isManuallyLocked: isRoot && isManuallyLocked, peerStatus: peerStatus)
             }
             
-            if titleContent.hasProxy {
+            if isRoot {
                 let proxyStatus: ChatTitleProxyStatus
-                if titleContent.connectsViaProxy {
+                if hasProxy && connectsViaProxy {
                     proxyStatus = titleContent.activity ? .connecting : .connected
                 } else {
                     proxyStatus = .available
                 }
-                
-                // The shield's state for VoiceOver, in the proxy list's own status words.
-                let proxyAccessibilityValue: String
-                switch proxyStatus {
-                case .connecting:
-                    proxyAccessibilityValue = presentationData.strings.SocksProxySetup_ProxyStatusConnecting
-                case .connected:
-                    proxyAccessibilityValue = presentationData.strings.SocksProxySetup_ProxyStatusConnected
-                case .available:
-                    proxyAccessibilityValue = presentationData.strings.SocksProxySetup_TypeNone
+                self.leftButton = ChatListHeaderComponent.proxyButton(theme: presentationData.theme, strings: presentationData.strings, status: proxyStatus) { [weak self] in
+                    guard let self, let parentController = self.parentController else {
+                        return
+                    }
+                    (parentController.navigationController as? NavigationController)?.pushViewController(self.context.sharedContext.makeProxySettingsController(context: self.context))
                 }
-                self.proxyButton = NavigationBarComponent.Button(id: "proxy",
-                    content: .custom(AnyComponent(ChatListProxyButtonComponent(theme: presentationData.theme, status: proxyStatus))),
-                    action: { [weak self] _ in
-                        guard let self, let parentController = self.parentController else {
-                            return
-                        }
-                        (parentController.navigationController as? NavigationController)?.pushViewController(self.context.sharedContext.makeProxySettingsController(context: self.context))
-                    },
-                    accessibilityValue: proxyAccessibilityValue
-                )
-                
                 titleContent.hasProxy = false
                 titleContent.connectsViaProxy = false
-            } else {
-                self.proxyButton = nil
             }
             
             self.chatListTitle = titleContent
@@ -7811,8 +7719,8 @@ private final class ChatListLocationContext {
                         }
                     }
                     self.parentController?.present(tooltipController, in: .window(.root), with: TooltipControllerPresentationArguments(sourceViewAndRect: { [weak self] in
-                        if let strongSelf = self, let titleView = strongSelf.parentController?.self.findTitleView(), let rect = titleView.proxyButtonFrame {
-                            return (titleView, rect.insetBy(dx: 0.0, dy: -4.0))
+                        if let proxyButton = self?.parentController?.chatListHeaderView()?.proxyButtonView {
+                            return (proxyButton, proxyButton.bounds.insetBy(dx: 0.0, dy: -4.0))
                         }
                         return nil
                     }))

@@ -67,6 +67,8 @@ func chatHistoryEntriesForView(
     location: ChatLocation,
     subject: ChatControllerSubject?,
     view: MessageHistoryView,
+    ghostScheduledEntries: [MessageHistoryEntry] = [],
+    archivedMessages: [SoftgramArchivedMessage] = [],
     includeUnreadEntry: Bool,
     includeEmptyEntry: Bool,
     includeChatInfoEntry: Bool,
@@ -168,8 +170,100 @@ func chatHistoryEntriesForView(
         }
     }
     
+    var historyEntries = view.entries
+    if view.laterId == nil, !view.holeLater, !ghostScheduledEntries.isEmpty {
+        // Keep the preview at the live end of the chat and use its actual scheduled ID for actions.
+        let latestTimestamp = historyEntries.last?.message.timestamp ?? 0
+        for entry in ghostScheduledEntries {
+            var message = entry.message
+            let queuedTimestamp = (message.ghostModeScheduleAttribute?.scheduleTime ?? message.timestamp) - SoftgramSettings.ghostModeSendDelaySeconds
+            message = message.withUpdatedTimestamp(max(latestTimestamp, queuedTimestamp))
+            if !message.flags.contains(.Failed) {
+                message = message.withUpdatedFlags(message.flags.union(.Sending))
+                message = message.withUpdatedAttributes(message.attributes.map { attribute -> MessageAttribute in
+                    if let info = attribute as? OutgoingMessageInfoAttribute, info.acknowledged {
+                        return info.withUpdatedAcknowledged(false)
+                    }
+                    return attribute
+                })
+            }
+            historyEntries.append(MessageHistoryEntry(message: message, isRead: false, location: nil, monthLocation: nil, attributes: entry.attributes))
+        }
+        historyEntries.sort { $0.message.index < $1.message.index }
+    }
+
+    if !archivedMessages.isEmpty, !view.isLoading {
+        let hasEarlierHistory = view.earlierId != nil || view.holeEarlier
+        let hasLaterHistory = view.laterId != nil || view.holeLater
+        let earliestTimestamp = view.entries.first?.message.timestamp
+        let latestTimestamp = view.entries.last?.message.timestamp
+        let liveMessageIds = Set(view.entries.map { $0.message.id })
+        let visibleArchives = archivedMessages.filter { snapshot in
+            if liveMessageIds.contains(snapshot.id) || pendingRemovedMessages.contains(snapshot.id) {
+                return false
+            }
+            if let threadId = location.threadId, snapshot.threadId != threadId {
+                return false
+            }
+            if hasEarlierHistory, snapshot.timestamp < (earliestTimestamp ?? Int32.max) {
+                return false
+            }
+            if hasLaterHistory, snapshot.timestamp > (latestTimestamp ?? Int32.min) {
+                return false
+            }
+            return true
+        }
+        var peers: [PeerId: Peer] = cachedPeerDataPeers
+        for entry in view.entries {
+            if let author = entry.message.author {
+                peers[author.id] = author
+            }
+        }
+        if let chatPeer {
+            peers[chatPeer.id] = chatPeer
+        }
+        for snapshot in visibleArchives.suffix(80) {
+            let author = snapshot.authorId.flatMap { peers[$0] }
+            var messagePeers = SimpleDictionary<PeerId, Peer>()
+            if let chatPeer {
+                messagePeers[chatPeer.id] = chatPeer
+            }
+            if let author {
+                messagePeers[author.id] = author
+            }
+            let message = Message(
+                stableId: snapshot.stableId,
+                stableVersion: 0,
+                id: MessageId(peerId: snapshot.id.peerId, namespace: Namespaces.Message.SoftgramArchived, id: snapshot.id.id),
+                globallyUniqueId: nil,
+                groupingKey: nil,
+                groupInfo: nil,
+                threadId: snapshot.threadId,
+                timestamp: snapshot.timestamp,
+                flags: snapshot.isIncoming ? [.Incoming] : [],
+                tags: [],
+                globalTags: [],
+                localTags: [],
+                customTags: [],
+                forwardInfo: nil,
+                author: author,
+                text: snapshot.text,
+                attributes: [],
+                media: [],
+                peers: messagePeers,
+                associatedMessages: SimpleDictionary<MessageId, Message>(),
+                associatedMessageIds: [],
+                associatedMedia: [:],
+                associatedThreadInfo: nil,
+                associatedStories: [:]
+            )
+            historyEntries.append(MessageHistoryEntry(message: message, isRead: true, location: nil, monthLocation: nil, attributes: MutableMessageHistoryEntryAttributes(authorIsContact: false)))
+        }
+        historyEntries.sort { $0.index < $1.index }
+    }
+
     var count = 0
-    loop: for entry in view.entries {
+    loop: for entry in historyEntries {
         var message = entry.message.withAppliedEphemeralReplacementMessage()
         var isRead = entry.isRead
         

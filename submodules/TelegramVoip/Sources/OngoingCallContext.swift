@@ -488,7 +488,7 @@ public final class OngoingCallVideoCapturer {
         return self.isActivePromise.get()
     }
     
-    public init(keepLandscape: Bool = false, isCustom: Bool = false) {
+    public init(keepLandscape: Bool = false, isCustom: Bool = false, useFrontCamera: Bool = true) {
         if isCustom {
             self.impl = OngoingCallThreadLocalContextVideoCapturer.withExternalSampleBufferProvider()
         } else {
@@ -497,11 +497,11 @@ public final class OngoingCallVideoCapturer {
             let imageSize = CGSize(width: 600.0, height: 800.0)
             UIGraphicsBeginImageContextWithOptions(imageSize, true, 1.0)
             let sourceImage: UIImage?
-            let imagePath = NSTemporaryDirectory() + "frontCameraImage.jpg"
+            let imagePath = NSTemporaryDirectory() + (useFrontCamera ? "frontCameraImage.jpg" : "backCameraImage.jpg")
             if let data = try? Data(contentsOf: URL(fileURLWithPath: imagePath)), let image = UIImage(data: data) {
                 sourceImage = image
             } else {
-                sourceImage = UIImage(bundleImageName: "Camera/SelfiePlaceholder")!
+                sourceImage = UIImage(bundleImageName: useFrontCamera ? "Camera/SelfiePlaceholder" : "Camera/Placeholder")
             }
             if let sourceImage {
                 sourceImage.draw(in: CGRect(origin: CGPoint(), size: imageSize))
@@ -519,7 +519,7 @@ public final class OngoingCallVideoCapturer {
                 }
             })
             #else
-            self.impl = OngoingCallThreadLocalContextVideoCapturer(deviceId: "", keepLandscape: keepLandscape)
+            self.impl = OngoingCallThreadLocalContextVideoCapturer(deviceId: useFrontCamera ? "" : "back", keepLandscape: keepLandscape)
             #endif
         }
         let isActivePromise = self.isActivePromise

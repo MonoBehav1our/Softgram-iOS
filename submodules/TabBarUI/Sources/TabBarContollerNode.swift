@@ -66,10 +66,15 @@ final class TabBarControllerNode: ASDisplayNode {
     private var toolbar: ComponentView<Empty>?
     private let toolbarActionSelected: (ToolbarActionOption) -> Void
     private let disabledPressed: () -> Void
+    private let openSearch: () -> Void
     private let activateSearch: () -> Void
     private let deactivateSearch: () -> Void
     
     private(set) var tabBarItems: [TabBarNodeItem] = []
+    private var searchItemIndex: Int?
+    private var itemCount: Int {
+        return self.tabBarItems.count + (self.searchItemIndex == nil ? 0 : 1)
+    }
     private(set) var selectedIndex: Int = 0
 
     private weak var currentController: ViewController?
@@ -132,7 +137,7 @@ final class TabBarControllerNode: ASDisplayNode {
         return nil
     }
     
-    init(theme: PresentationTheme, strings: PresentationStrings, itemSelected: @escaping (Int, Bool, [ASDisplayNode]) -> Void, itemHasDoubleTapAction: @escaping (Int) -> Bool, itemDoubleTapped: @escaping (Int) -> Void, contextAction: @escaping (Int, ContextExtractedContentContainingView, ContextGesture) -> Void, swipeAction: @escaping (Int, TabBarItemSwipeDirection) -> Void, toolbarActionSelected: @escaping (ToolbarActionOption) -> Void, disabledPressed: @escaping () -> Void, activateSearch: @escaping () -> Void, deactivateSearch: @escaping () -> Void) {
+    init(theme: PresentationTheme, strings: PresentationStrings, itemSelected: @escaping (Int, Bool, [ASDisplayNode]) -> Void, itemHasDoubleTapAction: @escaping (Int) -> Bool, itemDoubleTapped: @escaping (Int) -> Void, contextAction: @escaping (Int, ContextExtractedContentContainingView, ContextGesture) -> Void, swipeAction: @escaping (Int, TabBarItemSwipeDirection) -> Void, toolbarActionSelected: @escaping (ToolbarActionOption) -> Void, disabledPressed: @escaping () -> Void, openSearch: @escaping () -> Void, activateSearch: @escaping () -> Void, deactivateSearch: @escaping () -> Void) {
         self.theme = theme
         self.strings = strings
         self.itemSelected = itemSelected
@@ -144,6 +149,7 @@ final class TabBarControllerNode: ASDisplayNode {
         self.disabledOverlayNode.alpha = 0.0
         self.toolbarActionSelected = toolbarActionSelected
         self.disabledPressed = disabledPressed
+        self.openSearch = openSearch
         self.activateSearch = activateSearch
         self.deactivateSearch = deactivateSearch
 
@@ -206,12 +212,12 @@ final class TabBarControllerNode: ASDisplayNode {
     /// Where the bar goes in `layout` when it is vertical, nil for the horizontal bar. Every path that lays
     /// out a tab asks this, so they agree on whether the bar's inset applies.
     func sidePlacement(for layout: ContainerViewLayout) -> TabBarSidePlacement? {
-        return tabBarSidePlacement(layout: layout, itemCount: self.tabBarItems.count)
+        return tabBarSidePlacement(layout: layout, itemCount: self.itemCount)
     }
     
     /// The bottom inset the current tab gets, or nil to leave the tab's own.
     func containerLayoutUpdated(_ layout: ContainerViewLayout, toolbar: Toolbar?, transition: ContainedViewLayoutTransition) -> CGFloat? {
-        let params = Params(layout: layout, toolbar: toolbar, isTabBarHidden: self.tabBarHidden, currentControllerSearchState: self.currentController?.tabBarSearchState, itemCount: self.tabBarItems.count)
+        let params = Params(layout: layout, toolbar: toolbar, isTabBarHidden: self.tabBarHidden, currentControllerSearchState: self.currentController?.tabBarSearchState, itemCount: self.itemCount)
         if let layoutResult = self.layoutResult, layoutResult.params == params {
             return layoutResult.bottomInset
         } else {
@@ -301,44 +307,56 @@ final class TabBarControllerNode: ASDisplayNode {
         if self.tabBarView.view == nil {
             tabBarTransition = .immediate
         }
+        var items = self.tabBarItems.map { item in
+            let itemId = AnyHashable(ObjectIdentifier(item.item))
+
+            let index = self.tabBarItems.firstIndex(where: { AnyHashable(ObjectIdentifier($0.item)) == itemId }) ?? 0
+
+            return TabBarComponent.Item(
+                content: .tabBarItem(item.item),
+                action: { [weak self] isLongTap in
+                    guard let self else {
+                        return
+                    }
+                    if let index = self.tabBarItems.firstIndex(where: { AnyHashable(ObjectIdentifier($0.item)) == itemId }) {
+                        self.itemSelected(index, isLongTap, [])
+                    }
+                },
+                doubleTapAction: self.itemHasDoubleTapAction(index) ? { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    if let index = self.tabBarItems.firstIndex(where: { AnyHashable(ObjectIdentifier($0.item)) == itemId }) {
+                        self.itemDoubleTapped(index)
+                    }
+                } : nil,
+                contextAction: { [weak self] gesture, sourceView in
+                    guard let self else {
+                        return
+                    }
+                    if let index = self.tabBarItems.firstIndex(where: { AnyHashable(ObjectIdentifier($0.item)) == itemId }) {
+                        self.contextAction(index, sourceView, gesture)
+                    }
+                }
+            )
+        }
+        if let searchItemIndex = self.searchItemIndex {
+            items.insert(TabBarComponent.Item(
+                content: .customItem(.init(id: "chatSearch", title: self.strings.Common_Search, icon: .bundleIcon(name: "Navigation/Search"))),
+                isSelectable: false,
+                action: { [weak self] _ in
+                    self?.openSearch()
+                },
+                doubleTapAction: nil,
+                contextAction: nil
+            ), at: searchItemIndex)
+        }
         let tabBarSize = self.tabBarView.update(
             transition: tabBarTransition,
             component: AnyComponent(TabBarComponent(
                 theme: self.theme,
                 strings: self.strings,
-                items: self.tabBarItems.map { item in
-                    let itemId = AnyHashable(ObjectIdentifier(item.item))
-                    
-                    let index = self.tabBarItems.firstIndex(where: { AnyHashable(ObjectIdentifier($0.item)) == itemId }) ?? 0
-                    
-                    return TabBarComponent.Item(
-                        content: .tabBarItem(item.item),
-                        action: { [weak self] isLongTap in
-                            guard let self else {
-                                return
-                            }
-                            if let index = self.tabBarItems.firstIndex(where: { AnyHashable(ObjectIdentifier($0.item)) == itemId }) {
-                                self.itemSelected(index, isLongTap, [])
-                            }
-                        },
-                        doubleTapAction: self.itemHasDoubleTapAction(index) ? { [weak self] in
-                            guard let self else {
-                                return
-                            }
-                            if let index = self.tabBarItems.firstIndex(where: { AnyHashable(ObjectIdentifier($0.item)) == itemId }) {
-                                self.itemDoubleTapped(index)
-                            }
-                        } : nil,
-                        contextAction: { [weak self] gesture, sourceView in
-                            guard let self else {
-                                return
-                            }
-                            if let index = self.tabBarItems.firstIndex(where: { AnyHashable(ObjectIdentifier($0.item)) == itemId }) {
-                                self.contextAction(index, sourceView, gesture)
-                            }
-                        }
-                    )
-                },
+                items: items,
                 search: sidePlacement != nil ? nil : self.currentController?.tabBarSearchState.flatMap { tabBarSearchState in
                     return TabBarComponent.Search(
                         isActive: tabBarSearchState.isActive,
@@ -510,7 +528,8 @@ final class TabBarControllerNode: ASDisplayNode {
         guard let tabBarView = self.tabBarView.view as? TabBarComponent.View else {
             return nil
         }
-        guard let itemFrame = tabBarView.frameForItem(at: index) else {
+        let itemIndex = self.searchItemIndex.map { index >= $0 ? index + 1 : index } ?? index
+        guard let itemFrame = tabBarView.frameForItem(at: itemIndex) else {
             return nil
         }
         return self.view.convert(itemFrame, from: tabBarView)
@@ -534,8 +553,9 @@ final class TabBarControllerNode: ASDisplayNode {
         return false
     }
     
-    func updateTabBarItems(items: [TabBarNodeItem]) {
+    func updateTabBarItems(items: [TabBarNodeItem], searchItemIndex: Int?) {
         self.tabBarItems = items
+        self.searchItemIndex = searchItemIndex
         self.requestUpdate()
     }
     

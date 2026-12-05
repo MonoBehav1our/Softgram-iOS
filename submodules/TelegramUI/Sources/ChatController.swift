@@ -711,6 +711,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
     
     var layoutActionOnViewTransitionAction: (() -> Void)?
+    var layoutActionOnViewTransitionToken: UUID?
     
     var lastPostedScheduledMessagesToastTimestamp: Double = 0.0
     var postedScheduledMessagesEventsDisposable: Disposable?
@@ -2511,7 +2512,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         clickThroughMessage: { [weak self] view, location in
             self?.chatDisplayNode.dismissInput(view: view, location: location)
         }, toggleMessagesSelection: { [weak self] ids, value in
-            guard let strongSelf = self, strongSelf.isNodeLoaded else {
+            let ids = ids.filter { $0.namespace != Namespaces.Message.SoftgramArchived }
+            guard !ids.isEmpty, let strongSelf = self, strongSelf.isNodeLoaded else {
                 return
             }
             
@@ -4024,8 +4026,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             })
         }, openSearch: {
         }, setupReply: { [weak self] messageId in
+            guard messageId.namespace != Namespaces.Message.SoftgramArchived else {
+                return
+            }
             self?.interfaceInteraction?.setupReplyMessage(messageId, nil, { _, f in f() })
         }, canSetupReply: { [weak self] message in
+            if message.id.namespace == Namespaces.Message.SoftgramArchived {
+                return .none
+            }
             if Namespaces.Message.allEphemeral.contains(message.id.namespace) {
                 if !message.flags.contains(.Incoming) {
                     return .none
@@ -5678,92 +5686,99 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     return
                 }
                 
-                var transitionIn: StoryContainerScreen.TransitionIn?
-                for i in 0 ..< 2 {
-                    if transitionIn != nil {
-                        break
+                let storyPresenter = self
+                StoryContainerScreen.confirmGhostModeBeforeOpening(context: self.context, peerId: storyId.peerId, parentController: storyPresenter) { [weak self] in
+                    guard let self else {
+                        return nil
                     }
-                    self.chatDisplayNode.historyNode.forEachItemNode { itemNode in
-                        if let itemNode = itemNode as? ChatMessageItemView {
-                            if i == 0 {
-                                if itemNode.item?.message.id != message.id {
-                                    return
+                    var transitionIn: StoryContainerScreen.TransitionIn?
+                    for i in 0 ..< 2 {
+                        if transitionIn != nil {
+                            break
+                        }
+                        self.chatDisplayNode.historyNode.forEachItemNode { itemNode in
+                            if let itemNode = itemNode as? ChatMessageItemView {
+                                if i == 0 {
+                                    if itemNode.item?.message.id != message.id {
+                                        return
+                                    }
+                                }
+
+                                if let result = itemNode.targetForStoryTransition(id: storyId) {
+                                    transitionIn = StoryContainerScreen.TransitionIn(
+                                        sourceView: result,
+                                        sourceRect: result.bounds,
+                                        sourceCornerRadius: 6.0,
+                                        sourceIsAvatar: false
+                                    )
                                 }
                             }
-                            
-                            if let result = itemNode.targetForStoryTransition(id: storyId) {
-                                transitionIn = StoryContainerScreen.TransitionIn(
-                                    sourceView: result,
-                                    sourceRect: result.bounds,
-                                    sourceCornerRadius: 6.0,
-                                    sourceIsAvatar: false
-                                )
-                            }
                         }
                     }
-                }
-                
-                let storyContainerScreen = StoryContainerScreen(
-                    context: self.context,
-                    content: storyContent,
-                    transitionIn: transitionIn,
-                    transitionOut: { [weak self] peerId, storyIdValue in
-                        guard let self, let storyIdId = storyIdValue.base as? Int32 else {
-                            return nil
-                        }
-                        let storyId = StoryId(peerId: peerId, id: storyIdId)
-                        
-                        var transitionOut: StoryContainerScreen.TransitionOut?
-                        for i in 0 ..< 2 {
-                            if transitionOut != nil {
-                                break
+
+                    let storyContainerScreen = StoryContainerScreen(
+                        context: self.context,
+                        content: storyContent,
+                        transitionIn: transitionIn,
+                        transitionOut: { [weak self] peerId, storyIdValue in
+                            guard let self, let storyIdId = storyIdValue.base as? Int32 else {
+                                return nil
                             }
-                            self.chatDisplayNode.historyNode.forEachItemNode { itemNode in
-                                if let itemNode = itemNode as? ChatMessageItemView {
-                                    if i == 0 {
-                                        if itemNode.item?.message.id != message.id {
-                                            return
+                            let storyId = StoryId(peerId: peerId, id: storyIdId)
+
+                            var transitionOut: StoryContainerScreen.TransitionOut?
+                            for i in 0 ..< 2 {
+                                if transitionOut != nil {
+                                    break
+                                }
+                                self.chatDisplayNode.historyNode.forEachItemNode { itemNode in
+                                    if let itemNode = itemNode as? ChatMessageItemView {
+                                        if i == 0 {
+                                            if itemNode.item?.message.id != message.id {
+                                                return
+                                            }
+                                        }
+
+                                        if let result = itemNode.targetForStoryTransition(id: storyId) {
+                                            result.isHidden = true
+                                            transitionOut = StoryContainerScreen.TransitionOut(
+                                                destinationView: result,
+                                                transitionView: StoryContainerScreen.TransitionView(
+                                                    makeView: { [weak result] in
+                                                        let parentView = UIView()
+                                                        if let copyView = result?.snapshotContentTree(unhide: true) {
+                                                            parentView.addSubview(copyView)
+                                                        }
+                                                        return parentView
+                                                    },
+                                                    updateView: { copyView, state, transition in
+                                                        guard let view = copyView.subviews.first else {
+                                                            return
+                                                        }
+                                                        let size = state.sourceSize.interpolate(to: state.destinationSize, amount: state.progress)
+                                                        transition.setPosition(view: view, position: CGPoint(x: size.width * 0.5, y: size.height * 0.5))
+                                                        transition.setScale(view: view, scale: size.width / state.destinationSize.width)
+                                                    },
+                                                    insertCloneTransitionView: nil
+                                                ),
+                                                destinationRect: result.bounds,
+                                                destinationCornerRadius: 2.0,
+                                                destinationIsAvatar: false,
+                                                completed: { [weak result] in
+                                                    result?.isHidden = false
+                                                }
+                                            )
                                         }
                                     }
-                                    
-                                    if let result = itemNode.targetForStoryTransition(id: storyId) {
-                                        result.isHidden = true
-                                        transitionOut = StoryContainerScreen.TransitionOut(
-                                            destinationView: result,
-                                            transitionView: StoryContainerScreen.TransitionView(
-                                                makeView: { [weak result] in
-                                                    let parentView = UIView()
-                                                    if let copyView = result?.snapshotContentTree(unhide: true) {
-                                                        parentView.addSubview(copyView)
-                                                    }
-                                                    return parentView
-                                                },
-                                                updateView: { copyView, state, transition in
-                                                    guard let view = copyView.subviews.first else {
-                                                        return
-                                                    }
-                                                    let size = state.sourceSize.interpolate(to: state.destinationSize, amount: state.progress)
-                                                    transition.setPosition(view: view, position: CGPoint(x: size.width * 0.5, y: size.height * 0.5))
-                                                    transition.setScale(view: view, scale: size.width / state.destinationSize.width)
-                                                },
-                                                insertCloneTransitionView: nil
-                                            ),
-                                            destinationRect: result.bounds,
-                                            destinationCornerRadius: 2.0,
-                                            destinationIsAvatar: false,
-                                            completed: { [weak result] in
-                                                result?.isHidden = false
-                                            }
-                                        )
-                                    }
                                 }
                             }
+
+                            return transitionOut
                         }
-                        
-                        return transitionOut
-                    }
-                )
-                self.push(storyContainerScreen)
+                    )
+                    self.push(storyContainerScreen)
+                    return storyContainerScreen
+                }
             })
         }, attemptedNavigationToPrivateQuote: { [weak self] peer in
             guard let self else {
@@ -5893,6 +5908,18 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 )
                 self.present(controller, in: .current)
             }
+        }, editMessageOnDoubleTap: { [weak self] message in
+            guard let self,
+                  SoftgramSettings.isFeatureEnabled(.doubleTapToEdit),
+                  self.presentationInterfaceState.interfaceState.selectionState == nil,
+                  let interaction = self.interfaceInteraction,
+                  canEditMessage(context: self.context, limitsConfiguration: self.context.currentLimitsConfiguration.with { EngineConfiguration.Limits($0) }, message: message) else {
+                return false
+            }
+            if !self.presentAccountFrozenInfoIfNeeded() {
+                interaction.setupEditMessage(message.id, { _ in })
+            }
+            return true
         }, canEditMessageRichText: { [weak self] message in
             guard let self else {
                 return false
@@ -6774,6 +6801,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 let previousTheme = strongSelf.presentationData.theme
                 let previousStrings = strongSelf.presentationData.strings
                 let previousChatWallpaper = strongSelf.presentationData.chatWallpaper
+                let previouslyHidBubbleTails = strongSelf.presentationData.chatBubbleCorners.hideTails
 
                 // The chat's look: one rule with the profile's chat tabs (`resolveChatLook`), or its host's.
                 let resolution = externalLook.flatMap { ChatLookResolution(look: $0, chatTheme: nil, useDarkAppearance: $0.theme.overallDarkAppearance) } ?? resolveChatLook(ChatLookInputs(
@@ -6800,7 +6828,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 
                 let previousChatTheme = currentChatTheme.swap((chatTheme, useDarkAppearance))
                 
-                if isFirstTime || previousTheme != presentationData.theme || previousStrings !== presentationData.strings || presentationData.chatWallpaper != previousChatWallpaper {
+                if isFirstTime || previousTheme != presentationData.theme || previousStrings !== presentationData.strings || presentationData.chatWallpaper != previousChatWallpaper || presentationData.chatBubbleCorners.hideTails != previouslyHidBubbleTails {
                     strongSelf.themeAndStringsUpdated()
                     
                     controllerInteraction.updatedPresentationData = strongSelf.updatedPresentationData
@@ -6889,9 +6917,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             context.sharedContext.applicationBindings.applicationInForeground,
             self.canReadHistory.get(),
             self.hasBrowserOrAppInFront.get(),
-            context.sharedContext.applicationBindings.chatReadsHeld
-        ) |> map { inForeground, globallyEnabled, hasBrowserOrWebAppInFront, chatReadsHeld in
-            return inForeground && globallyEnabled && !hasBrowserOrWebAppInFront && !chatReadsHeld
+            context.sharedContext.applicationBindings.chatReadsHeld,
+            SoftgramSettings.ghostModeHides(.messageReads)
+        ) |> map { inForeground, globallyEnabled, hasBrowserOrWebAppInFront, chatReadsHeld, hideMessageReads in
+            return inForeground && globallyEnabled && !hasBrowserOrWebAppInFront && !chatReadsHeld && !hideMessageReads
         } |> deliverOnMainQueue).startStrict(next: { [weak self] value in
             if let strongSelf = self, strongSelf.canReadHistoryValue != value {
                 strongSelf.canReadHistoryValue = value
@@ -9201,6 +9230,17 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         return .single(false)
     }
     
+    func finishSendActionOnEnqueue(token: UUID?) {
+        guard let token, self.layoutActionOnViewTransitionToken == token, let action = self.layoutActionOnViewTransitionAction else {
+            return
+        }
+        // The scheduled row may be outside the visible history range. Complete the matching action only once.
+        self.layoutActionOnViewTransitionToken = nil
+        self.layoutActionOnViewTransitionAction = nil
+        self.chatDisplayNode.historyNode.layoutActionOnViewTransition = nil
+        action()
+    }
+
     func sendMessages(_ messages: [EnqueueMessage], media: Bool = false, postpone: Bool = false, commit: Bool = false, presentSchedulePickerInOverlay: Bool = false) {
         if case let .customChatContents(customChatContents) = self.subject {
             customChatContents.enqueueMessages(messages: messages)
@@ -9212,6 +9252,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             return
         }
 
+        let sendActionToken = self.layoutActionOnViewTransitionToken
+        let hasAutomaticScheduleCandidate = messages.contains { message in
+            !message.attributes.contains { $0 is OutgoingScheduleInfoMessageAttribute }
+        }
         let _ = (self.shouldDivertMessagesToScheduled(messages: messages)
         |> deliverOnMainQueue).startStandalone(next: { [weak self] shouldDivert in
             guard let self else {
@@ -9242,9 +9286,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 self.commitPurposefulAction()
                 
                 let _ = (enqueueMessages(account: self.context.account, peerId: peerId, messages: self.transformEnqueueMessages(messages, postpone: postpone))
-                |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
+                |> deliverOnMainQueue).startStandalone(next: { [weak self] ids in
                     if let strongSelf = self, strongSelf.presentationInterfaceState.subject != .scheduledMessages {
                         strongSelf.chatDisplayNode.historyNode.scrollToEndOfHistory()
+                        if hasAutomaticScheduleCandidate, ids.contains(where: { $0?.namespace == Namespaces.Message.ScheduledLocal }) {
+                            strongSelf.finishSendActionOnEnqueue(token: sendActionToken)
+                        }
                     }
                 })
                 
@@ -9253,10 +9300,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 self.updateChatPresentationInterfaceState(interactive: true, { $0.updatedShowCommands(false) })
                 
                 if !isScheduledMessages && shouldOpenScheduledMessages {
-                    if let layoutActionOnViewTransitionAction = self.layoutActionOnViewTransitionAction {
-                        self.layoutActionOnViewTransitionAction = nil
-                        layoutActionOnViewTransitionAction()
-                    }
+                    self.finishSendActionOnEnqueue(token: sendActionToken)
                     
                     self.openScheduledMessages(force: true, completion: { _ in
                     })

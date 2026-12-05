@@ -1618,20 +1618,26 @@ func openResolvedUrlImpl(
                     let _ = (storyContent.state
                     |> take(1)
                     |> deliverOnMainQueue).startStandalone(next: { [weak navigationController] _ in
-                        let transitionIn: StoryContainerScreen.TransitionIn? = nil
-                        
-                        let storyContainerScreen = StoryContainerScreen(
-                            context: context,
-                            content: storyContent,
-                            transitionIn: transitionIn,
-                            transitionOut: { _, _ in
-                                let transitionOut: StoryContainerScreen.TransitionOut? = nil
-                                
-                                return transitionOut
-                            }
-                        )
-                        navigationController?.pushViewController(storyContainerScreen)
-                        completion?()
+                        guard let storyPresenter = navigationController?.topViewController as? ViewController else {
+                            return
+                        }
+                        StoryContainerScreen.confirmGhostModeBeforeOpening(context: context, peerId: peerId, parentController: storyPresenter) {
+                            let transitionIn: StoryContainerScreen.TransitionIn? = nil
+
+                            let storyContainerScreen = StoryContainerScreen(
+                                context: context,
+                                content: storyContent,
+                                transitionIn: transitionIn,
+                                transitionOut: { _, _ in
+                                    let transitionOut: StoryContainerScreen.TransitionOut? = nil
+
+                                    return transitionOut
+                                }
+                            )
+                            navigationController?.pushViewController(storyContainerScreen)
+                            completion?()
+                            return storyContainerScreen
+                        }
                     })
                 } else {
                     var elevatedLayout = true

@@ -15,7 +15,7 @@ public enum SearchDisplayControllerMode {
 /// legacy fields, drawn at the bar's bottom. A glass field is drawn at the top of its frame, in a search row already
 /// placed below the status bar, so its frame starts at the row's top instead (offset, the field sat 20pt above the row:
 /// iPhone Duo's unfolded landscape, whose list pane has no status bar). The frame's bottom stays where it was.
-private func listSearchBarFrame(navigationBarFrame: CGRect, fieldStyle: SearchBarStyle) -> CGRect {
+private func embeddedListSearchBarFrame(navigationBarFrame: CGRect, fieldStyle: SearchBarStyle) -> CGRect {
     if case .glass = fieldStyle, navigationBarFrame.minY < 0.0 {
         return CGRect(x: navigationBarFrame.minX, y: 0.0, width: navigationBarFrame.width, height: navigationBarFrame.maxY)
     }
@@ -39,6 +39,7 @@ public final class SearchDisplayController {
     private var searchBar: SearchBarNode?
     private let searchBarIsExternal: Bool
     private let mode: SearchDisplayControllerMode
+    private let placeListSearchBelowStatusBar: Bool
     private let backgroundNode: BackgroundNode
     public let contentNode: SearchDisplayControllerContentNode
     private var hasSeparator: Bool
@@ -66,11 +67,13 @@ public final class SearchDisplayController {
         inline: Bool = false,
         cancel: @escaping () -> Void,
         fieldStyle: SearchBarStyle = .modern,
-        searchBarIsExternal: Bool = false
+        searchBarIsExternal: Bool = false,
+        placeListSearchBelowStatusBar: Bool = false
     ) {
         self.inline = inline
         self.cancel = cancel
         self.searchBarIsExternal = searchBarIsExternal
+        self.placeListSearchBelowStatusBar = placeListSearchBelowStatusBar
 
         if !searchBarIsExternal {
             self.searchBar = SearchBarNode(theme: SearchBarNodeTheme(theme: presentationData.theme, hasBackground: hasBackground, hasSeparator: hasSeparator, inline: inline), presentationTheme: presentationData.theme, strings: presentationData.strings, fieldStyle: fieldStyle, forceSeparator: hasSeparator, displayBackground: hasBackground)
@@ -182,6 +185,14 @@ public final class SearchDisplayController {
         searchBar.updateLayout(boundingSize: size, leftInset: leftInset, rightInset: layout.safeInsets.right + layout.navigationBarTrailingButtonsInset, transition: transition)
     }
 
+    private func listSearchBarFrame(navigationBarFrame: CGRect, statusBarHeight: CGFloat, fieldStyle: SearchBarStyle) -> CGRect {
+        if self.placeListSearchBelowStatusBar {
+            let top = statusBarHeight + 8.0
+            return CGRect(x: navigationBarFrame.minX, y: top, width: navigationBarFrame.width, height: 44.0)
+        }
+        return embeddedListSearchBarFrame(navigationBarFrame: navigationBarFrame, fieldStyle: fieldStyle)
+    }
+
     public func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {
         let defaultNavigationBarHeight = navigationBarHeight
         
@@ -215,7 +226,7 @@ public final class SearchDisplayController {
                     searchBarFrame = CGRect(x: 0.0, y: 0.0, width: layout.size.width, height: 54.0)
                 }
             } else {
-                searchBarFrame = listSearchBarFrame(navigationBarFrame: navigationBarFrame, fieldStyle: searchBar.fieldStyle)
+                searchBarFrame = self.listSearchBarFrame(navigationBarFrame: navigationBarFrame, statusBarHeight: layout.navigationBarStatusBarHeight ?? 0.0, fieldStyle: searchBar.fieldStyle)
                 navigationBarHeight = navigationBarFrame.maxY + 8.0
             }
             transition.updateFrame(node: searchBar, frame: searchBarFrame)
@@ -313,7 +324,7 @@ public final class SearchDisplayController {
         
         if !self.searchBarIsExternal, let searchBar = self.searchBar {
             if case .list = self.mode {
-                searchBar.frame = listSearchBarFrame(navigationBarFrame: navigationBarFrame, fieldStyle: searchBar.fieldStyle)
+                searchBar.frame = self.listSearchBarFrame(navigationBarFrame: navigationBarFrame, statusBarHeight: layout.navigationBarStatusBarHeight ?? 0.0, fieldStyle: searchBar.fieldStyle)
             } else {
                 searchBar.frame = navigationBarFrame
             }

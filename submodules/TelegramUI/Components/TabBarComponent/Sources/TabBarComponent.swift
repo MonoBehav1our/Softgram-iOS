@@ -405,6 +405,7 @@ public final class TabBarComponent: Component {
         }
 
         public let content: Content
+        public let isSelectable: Bool
         public let action: (Bool) -> Void
         public let doubleTapAction: (() -> Void)?
         public let contextAction: ((ContextGesture, ContextExtractedContentContainingView) -> Void)?
@@ -443,8 +444,9 @@ public final class TabBarComponent: Component {
             return nil
         }
         
-        public init(content: Content, action: @escaping (Bool) -> Void, doubleTapAction: (() -> Void)?, contextAction: ((ContextGesture, ContextExtractedContentContainingView) -> Void)?) {
+        public init(content: Content, isSelectable: Bool = true, action: @escaping (Bool) -> Void, doubleTapAction: (() -> Void)?, contextAction: ((ContextGesture, ContextExtractedContentContainingView) -> Void)?) {
             self.content = content
+            self.isSelectable = isSelectable
             self.action = action
             self.doubleTapAction = doubleTapAction
             self.contextAction = contextAction
@@ -454,7 +456,7 @@ public final class TabBarComponent: Component {
             if lhs === rhs {
                 return true
             }
-            if lhs.content != rhs.content {
+            if lhs.content != rhs.content || lhs.isSelectable != rhs.isSelectable {
                 return false
             }
             if (lhs.doubleTapAction == nil) != (rhs.doubleTapAction == nil) {
@@ -760,7 +762,10 @@ public final class TabBarComponent: Component {
                         }
                         
                         if !handledDoubleTap {
-                            if item.doubleTapAction != nil {
+                            if !item.isSelectable {
+                                self.overrideSelectedItemId = nil
+                                item.action(false)
+                            } else if item.doubleTapAction != nil {
                                 let timer = Foundation.Timer.scheduledTimer(withTimeInterval: 0.18, repeats: false, block: { [weak self] timer in
                                     guard let self else {
                                         return
@@ -798,7 +803,7 @@ public final class TabBarComponent: Component {
         
         /// The tap without the gesture: what activating an item from VoiceOver does.
         private func select(item: Item) {
-            self.overrideSelectedItemId = item.id
+            self.overrideSelectedItemId = item.isSelectable ? item.id : nil
             item.action(false)
             self.state?.updated(transition: .spring(duration: 0.4), isLocal: true)
         }

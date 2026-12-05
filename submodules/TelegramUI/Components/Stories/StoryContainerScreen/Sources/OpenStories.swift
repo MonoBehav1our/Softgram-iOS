@@ -5,79 +5,126 @@ import AccountContext
 import SwiftSignalKit
 import TelegramCore
 import AvatarNode
+import PresentationDataUtils
+import TelegramPresentationData
 
 public extension StoryContainerScreen {
+    static func confirmGhostModeBeforeOpening(context: AccountContext, peerId: EnginePeer.Id, parentController: ViewController, open: @escaping () -> StoryContainerScreen?) {
+        let openStory: (Bool) -> Void = { enablingProtection in
+            let session = SoftgramSettings.beginStoryGhostModeSession(enablingProtection: enablingProtection)
+            if enablingProtection && !SoftgramSettings.currentGhostMode.contains([.enabled, .storyViews]) {
+                return
+            }
+            if let controller = open(), let session {
+                controller.attachGhostModeSession(session)
+            }
+        }
+        let options = SoftgramSettings.currentGhostMode
+        let locks = SoftgramSettings.currentGhostModeLocks
+        let protection: SoftgramSettings.GhostModeOptions = [.enabled, .storyViews]
+        guard peerId != context.account.peerId, options.contains(.promptBeforeStories), !options.contains(protection), protection.subtracting(options).intersection(locks).isEmpty else {
+            openStory(false)
+            return
+        }
+
+        let alreadyEnabled = options.contains(.enabled)
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        parentController.present(textAlertController(
+            context: context,
+            updatedPresentationData: nil,
+            title: "Open Story",
+            text: alreadyEnabled ? "Hide story views before opening this story?" : "Enable Ghost Mode to hide your view of this story.",
+            actions: [
+                TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+                TextAlertAction(type: .genericAction, title: "Continue", action: { openStory(false) }),
+                TextAlertAction(type: .defaultAction, title: alreadyEnabled ? "Hide Story Views" : "Enable Ghost Mode", action: {
+                    openStory(true)
+                })
+            ],
+            actionLayout: .vertical
+        ), in: .window(.root))
+    }
+
     static func openArchivedStories(context: AccountContext, parentController: ViewController, avatarNode: AvatarNode, sharedProgressDisposable: MetaDisposable?) {
         let storyContent = StoryContentContextImpl(context: context, isHidden: true, focusedPeerId: nil, singlePeer: false)
         let signal = storyContent.state
         |> take(1)
-        |> mapToSignal { state -> Signal<Void, NoError> in
+        |> mapToSignal { state -> Signal<EnginePeer.Id?, NoError> in
             if let slice = state.slice {
                 return waitUntilStoryMediaPreloaded(context: context, peerId: slice.effectivePeer.id, storyItem: slice.item.storyItem)
                 |> timeout(4.0, queue: .mainQueue(), alternate: .complete())
-                |> map { _ -> Void in
+                |> map { _ -> EnginePeer.Id? in
                 }
-                |> then(.single(Void()))
+                |> then(.single(slice.effectivePeer.id))
             } else {
-                return .single(Void())
+                return .single(nil)
             }
         }
         |> deliverOnMainQueue
-        |> map { [weak parentController, weak avatarNode] _ -> Void in
-            var transitionIn: StoryContainerScreen.TransitionIn?
-            if let avatarNode {
-                transitionIn = StoryContainerScreen.TransitionIn(
-                    sourceView: avatarNode.view,
-                    sourceRect: avatarNode.view.bounds,
-                    sourceCornerRadius: avatarNode.view.bounds.width * 0.5,
-                    sourceIsAvatar: false
-                )
-                avatarNode.isHidden = true
+        |> map { [weak parentController, weak avatarNode] peerId -> Void in
+            guard let parentController, let peerId else {
+                return
             }
+            confirmGhostModeBeforeOpening(context: context, peerId: peerId, parentController: parentController) { [weak parentController, weak avatarNode] in
+                guard let parentController else {
+                    return nil
+                }
+                var transitionIn: StoryContainerScreen.TransitionIn?
+                if let avatarNode {
+                    transitionIn = StoryContainerScreen.TransitionIn(
+                        sourceView: avatarNode.view,
+                        sourceRect: avatarNode.view.bounds,
+                        sourceCornerRadius: avatarNode.view.bounds.width * 0.5,
+                        sourceIsAvatar: false
+                    )
+                    avatarNode.isHidden = true
+                }
             
-            let storyContainerScreen = StoryContainerScreen(
-                context: context,
-                content: storyContent,
-                transitionIn: transitionIn,
-                transitionOut: { peerId, _ in
-                    if let avatarNode {
-                        let destinationView = avatarNode.view
-                        return StoryContainerScreen.TransitionOut(
-                            destinationView: destinationView,
-                            transitionView: StoryContainerScreen.TransitionView(
-                                makeView: { [weak destinationView] in
-                                    let parentView = UIView()
-                                    if let copyView = destinationView?.snapshotContentTree(unhide: true) {
-                                        parentView.addSubview(copyView)
-                                    }
-                                    return parentView
-                                },
-                                updateView: { copyView, state, transition in
-                                    guard let view = copyView.subviews.first else {
+                let storyContainerScreen = StoryContainerScreen(
+                    context: context,
+                    content: storyContent,
+                    transitionIn: transitionIn,
+                    transitionOut: { [weak avatarNode] _, _ in
+                        if let avatarNode {
+                            let destinationView = avatarNode.view
+                            return StoryContainerScreen.TransitionOut(
+                                destinationView: destinationView,
+                                transitionView: StoryContainerScreen.TransitionView(
+                                    makeView: { [weak destinationView] in
+                                        let parentView = UIView()
+                                        if let copyView = destinationView?.snapshotContentTree(unhide: true) {
+                                            parentView.addSubview(copyView)
+                                        }
+                                        return parentView
+                                    },
+                                    updateView: { copyView, state, transition in
+                                        guard let view = copyView.subviews.first else {
+                                            return
+                                        }
+                                        let size = state.sourceSize.interpolate(to: state.destinationSize, amount: state.progress)
+                                        transition.setPosition(view: view, position: CGPoint(x: size.width * 0.5, y: size.height * 0.5))
+                                        transition.setScale(view: view, scale: size.width / state.destinationSize.width)
+                                    },
+                                    insertCloneTransitionView: nil
+                                ),
+                                destinationRect: destinationView.bounds,
+                                destinationCornerRadius: destinationView.bounds.width * 0.5,
+                                destinationIsAvatar: false,
+                                completed: { [weak avatarNode] in
+                                    guard let avatarNode else {
                                         return
                                     }
-                                    let size = state.sourceSize.interpolate(to: state.destinationSize, amount: state.progress)
-                                    transition.setPosition(view: view, position: CGPoint(x: size.width * 0.5, y: size.height * 0.5))
-                                    transition.setScale(view: view, scale: size.width / state.destinationSize.width)
-                                },
-                                insertCloneTransitionView: nil
-                            ),
-                            destinationRect: destinationView.bounds,
-                            destinationCornerRadius: destinationView.bounds.width * 0.5,
-                            destinationIsAvatar: false,
-                            completed: { [weak avatarNode] in
-                                guard let avatarNode else {
-                                    return
+                                    avatarNode.isHidden = false
                                 }
-                                avatarNode.isHidden = false
-                            }
-                        )
-                    } else {
-                        return nil
+                            )
+                        } else {
+                            return nil
+                        }
                     }
-                }
-            )
-            parentController?.push(storyContainerScreen)
+                )
+                parentController.push(storyContainerScreen)
+                return storyContainerScreen
+            }
         }
         |> ignoreValues
         
@@ -196,23 +243,29 @@ public extension StoryContainerScreen {
         }
         |> deliverOnMainQueue
         |> map { [weak parentController] state -> Void in
-            if state.slice == nil {
+            guard let slice = state.slice, let parentController else {
                 return
             }
             
-            let transitionIn: StoryContainerScreen.TransitionIn? = transitionIn()
-            
-            let storyContainerScreen = StoryContainerScreen(
-                context: context,
-                content: storyContent,
-                transitionIn: transitionIn,
-                transitionOut: { peerId, _ in
-                    return transitionOut(peerId)
+            confirmGhostModeBeforeOpening(context: context, peerId: slice.effectivePeer.id, parentController: parentController) { [weak parentController] in
+                guard let parentController else {
+                    return nil
                 }
-            )
-            setFocusedItem(storyContainerScreen.focusedItem)
-            parentController?.push(storyContainerScreen)
-            completion(storyContainerScreen)
+                let transitionIn: StoryContainerScreen.TransitionIn? = transitionIn()
+
+                let storyContainerScreen = StoryContainerScreen(
+                    context: context,
+                    content: storyContent,
+                    transitionIn: transitionIn,
+                    transitionOut: { peerId, _ in
+                        return transitionOut(peerId)
+                    }
+                )
+                setFocusedItem(storyContainerScreen.focusedItem)
+                parentController.push(storyContainerScreen)
+                completion(storyContainerScreen)
+                return storyContainerScreen
+            }
         }
         |> ignoreValues
         

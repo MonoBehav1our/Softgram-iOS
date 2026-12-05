@@ -39,8 +39,8 @@ final class ChatListV2HeaderModel {
     /// A forum's title (`ChatListLocationContext.chatTitleComponent`).
     private(set) var chatTitleComponent: ChatTitleComponent?
     var leftButton: NavigationBarComponent.Button?
+    var ghostModeButton: NavigationBarComponent.Button?
     var rightButton: NavigationBarComponent.Button?
-    var proxyButton: NavigationBarComponent.Button?
     var storyButton: NavigationBarComponent.Button?
     private(set) var toolbar: Toolbar?
 
@@ -55,9 +55,6 @@ final class ChatListV2HeaderModel {
             result.append(storyButton)
         }
         #endif
-        if let proxyButton = self.proxyButton {
-            result.append(proxyButton)
-        }
         return result
     }
 
@@ -179,8 +176,8 @@ final class ChatListV2HeaderModel {
                     isReorderingTabs,
                     peerStatus,
                     presentationDataSignal,
-                    storyPostingAvailable
-                ).startStrict(next: { [weak self] networkState, proxy, passcode, stateAndFilterId, isReorderingTabs, peerStatus, presentationData, storyPostingAvailable in
+                    combineLatest(storyPostingAvailable, SoftgramSettings.ghostModeHides(.enabled))
+                ).startStrict(next: { [weak self] networkState, proxy, passcode, stateAndFilterId, isReorderingTabs, peerStatus, presentationData, storyPostingAndGhostMode in
                     guard let self else {
                         return
                     }
@@ -192,7 +189,8 @@ final class ChatListV2HeaderModel {
                         isReorderingTabs: isReorderingTabs,
                         peerStatus: peerStatus,
                         presentationData: presentationData,
-                        storyPostingAvailable: storyPostingAvailable
+                        storyPostingAvailable: storyPostingAndGhostMode.0,
+                        ghostModeEnabled: storyPostingAndGhostMode.1
                     )
                 })
             } else {
@@ -630,8 +628,10 @@ final class ChatListV2HeaderModel {
         isReorderingTabs: Bool,
         peerStatus: NetworkStatusTitle.Status?,
         presentationData: PresentationData,
-        storyPostingAvailable: Bool
+        storyPostingAvailable: Bool,
+        ghostModeEnabled: Bool
     ) {
+        self.ghostModeButton = nil
         let defaultTitle: String
         switch location {
         case let .chatList(groupId):
@@ -653,7 +653,12 @@ final class ChatListV2HeaderModel {
             if case .chatList(.root) = self.location {
                 self.rightButton = nil
                 self.storyButton = nil
-                self.proxyButton = nil
+                self.leftButton = NavigationBarComponent.Button(id: "done",
+                    content: .text(title: presentationData.strings.Common_Done, isBold: true),
+                    action: { [weak self] _ in
+                        self?.screen?.donePressed()
+                    }
+                )
             }
             let title = !stateAndFilterId.state.selectedPeerIds.isEmpty ? presentationData.strings.ChatList_SelectedChats(Int32(stateAndFilterId.state.selectedPeerIds.count)) : defaultTitle
             
@@ -669,7 +674,6 @@ final class ChatListV2HeaderModel {
             if case .chatList(.root) = self.location {
                 self.rightButton = nil
                 self.storyButton = nil
-                self.proxyButton = nil
             }
             self.leftButton = NavigationBarComponent.Button(id: "done",
                 content: .text(title: presentationData.strings.Common_Done, isBold: true),
@@ -700,47 +704,14 @@ final class ChatListV2HeaderModel {
             if case .chatList(.root) = self.location {
                 isRoot = true
                 
-                if isReorderingTabs {
-                    self.rightButton = NavigationBarComponent.Button(id: "done",
-                        content: .text(title: presentationData.strings.Common_Done, isBold: true),
-                        action: { [weak self] _ in
-                            self?.screen?.editPressed()
-                        }
-                    )
-                } else {
-                    self.rightButton = NavigationBarComponent.Button(id: "compose",
-                        content: .icon(imageName: "Chat List/ComposeIcon"),
-                        tint: .accent,
-                        action: { [weak self] _ in
-                            self?.screen?.composePressed()
-                        }
-                    )
-                }
-                
-                if isReorderingTabs {
-                    self.leftButton = NavigationBarComponent.Button(id: "done",
-                        content: .text(title: presentationData.strings.Common_Done, isBold: true),
-                        action: { [weak self] _ in
-                            let _ = self?.screen?.reorderingDonePressed()
-                        }
-                    )
-                } else {
-                    if stateAndFilterId.state.editing {
-                        self.leftButton = NavigationBarComponent.Button(id: "done",
-                            content: .text(title: presentationData.strings.Common_Done, isBold: true),
-                            action: { [weak self] _ in
-                                self?.screen?.donePressed()
-                            }
-                        )
-                    } else {
-                        self.leftButton = NavigationBarComponent.Button(id: "edit",
-                            content: .text(title: presentationData.strings.Common_Edit, isBold: false),
-                            action: { [weak self] _ in
-                                self?.screen?.editPressed()
-                            }
-                        )
+                self.rightButton = NavigationBarComponent.Button(id: "compose",
+                    content: .icon(imageName: "Chat List/ComposeIcon"),
+                    action: { [weak self] _ in
+                        self?.screen?.composePressed()
                     }
-                }
+                )
+
+                self.ghostModeButton = ChatListHeaderComponent.ghostModeButton(enabled: ghostModeEnabled)
                 
                 if storyPostingAvailable {
                     self.storyButton = NavigationBarComponent.Button(id: "story",
@@ -794,39 +765,21 @@ final class ChatListV2HeaderModel {
                 titleContent = NetworkStatusTitle(text: defaultTitle, activity: false, hasProxy: isRoot && hasProxy, connectsViaProxy: connectsViaProxy, isPasscodeSet: isRoot && isPasscodeSet, isManuallyLocked: isRoot && isManuallyLocked, peerStatus: peerStatus)
             }
             
-            if titleContent.hasProxy {
+            if isRoot {
                 let proxyStatus: ChatTitleProxyStatus
-                if titleContent.connectsViaProxy {
+                if hasProxy && connectsViaProxy {
                     proxyStatus = titleContent.activity ? .connecting : .connected
                 } else {
                     proxyStatus = .available
                 }
-                
-                // The shield's state for VoiceOver, in the proxy list's own status words.
-                let proxyAccessibilityValue: String
-                switch proxyStatus {
-                case .connecting:
-                    proxyAccessibilityValue = presentationData.strings.SocksProxySetup_ProxyStatusConnecting
-                case .connected:
-                    proxyAccessibilityValue = presentationData.strings.SocksProxySetup_ProxyStatusConnected
-                case .available:
-                    proxyAccessibilityValue = presentationData.strings.SocksProxySetup_TypeNone
+                self.leftButton = ChatListHeaderComponent.proxyButton(theme: presentationData.theme, strings: presentationData.strings, status: proxyStatus) { [weak self] in
+                    guard let self, let screen = self.screen else {
+                        return
+                    }
+                    (screen.navigationController as? NavigationController)?.pushViewController(self.context.sharedContext.makeProxySettingsController(context: self.context))
                 }
-                self.proxyButton = NavigationBarComponent.Button(id: "proxy",
-                    content: .custom(AnyComponent(ChatListProxyButtonComponent(theme: presentationData.theme, status: proxyStatus))),
-                    action: { [weak self] _ in
-                        guard let self, let screen = self.screen else {
-                            return
-                        }
-                        (screen.navigationController as? NavigationController)?.pushViewController(self.context.sharedContext.makeProxySettingsController(context: self.context))
-                    },
-                    accessibilityValue: proxyAccessibilityValue
-                )
-                
                 titleContent.hasProxy = false
                 titleContent.connectsViaProxy = false
-            } else {
-                self.proxyButton = nil
             }
             
             self.chatListTitle = titleContent
@@ -845,10 +798,8 @@ final class ChatListV2HeaderModel {
                         }
                     }
                     self.screen?.present(tooltipController, in: .window(.root), with: TooltipControllerPresentationArguments(sourceViewAndRect: { [weak self] in
-                        // The proxy shield is a header button in v2: the tooltip points at the header's trailing buttons.
-                        if let headerView = self?.screen?.chatListHeaderView() {
-                            let bounds = headerView.bounds
-                            return (headerView, CGRect(x: bounds.width - 140.0, y: 0.0, width: 44.0, height: bounds.height))
+                        if let proxyButton = self?.screen?.chatListHeaderView()?.proxyButtonView {
+                            return (proxyButton, proxyButton.bounds.insetBy(dx: 0.0, dy: -4.0))
                         }
                         return nil
                     }))

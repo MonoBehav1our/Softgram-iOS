@@ -6609,6 +6609,12 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         self.messageAccessibilityArea.accessibilityValue = accessibilityData.value
         self.messageAccessibilityArea.accessibilityHint = accessibilityData.hint
         self.messageAccessibilityArea.accessibilityTraits = accessibilityData.traits
+        if let item = self.item, item.message.id.namespace == Namespaces.Message.SoftgramArchived {
+            self.messageAccessibilityArea.accessibilityLabel = "Deleted message. \(accessibilityData.label ?? item.message.text)"
+            self.messageAccessibilityArea.accessibilityHint = nil
+            self.messageAccessibilityArea.accessibilityCustomActions = nil
+            return
+        }
         // A text's links come first, one action each (named by the link's text, as `applyAccessibilityText` names them),
         // so that every link can be opened, not only a message's single one.
         var customActions: [UIAccessibilityCustomAction] = accessibilityData.links.map { link -> UIAccessibilityCustomAction in
@@ -6693,6 +6699,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     case let .optionalAction(f):
                         f()
                     case let .openContextMenu(openContextMenu):
+                        if case .doubleTap = gesture, item.controllerInteraction.editMessageOnDoubleTap(openContextMenu.tapMessage) {
+                            return
+                        }
                         if canAddMessageReactions(message: EngineMessage(openContextMenu.tapMessage)) {
                             item.controllerInteraction.updateMessageReaction(openContextMenu.tapMessage, .default, false, nil)
                         } else {
@@ -6702,6 +6711,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 } else if case .tap = gesture {
                     item.controllerInteraction.clickThroughMessage(self.view, location)
                 } else if case .doubleTap = gesture {
+                    if item.controllerInteraction.editMessageOnDoubleTap(item.message) {
+                        return
+                    }
                     if canAddMessageReactions(message: EngineMessage(item.message)) {
                         item.controllerInteraction.updateMessageReaction(item.message, .default, false, nil)
                     }

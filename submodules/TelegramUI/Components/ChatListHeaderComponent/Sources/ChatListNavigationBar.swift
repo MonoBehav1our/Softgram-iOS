@@ -1,4 +1,5 @@
 import Foundation
+import HeaderPanelContainerComponent
 import UIKit
 import Display
 import AsyncDisplayKit
@@ -1103,6 +1104,10 @@ public final class ChatListNavigationBar: Component {
                     environment: {},
                     containerSize: CGSize(width: availableSize.width - component.leftInset - component.rightInset, height: 10000.0)
                 )
+                if component.search == nil, component.activeSearch == nil,
+                   (headerPanelsView.view as? HeaderPanelContainerComponent.View)?.tabs != nil {
+                    headersContentHeight += 14.0
+                }
                 let headerPanelsFrame = CGRect(origin: CGPoint(x: component.leftInset, y: headersContentHeight), size: headerPanelsSize)
                 if let headerPanelsComponentView = headerPanelsView.view {
                     if headerPanelsComponentView.superview == nil {

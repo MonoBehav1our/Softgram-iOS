@@ -129,4 +129,20 @@ final class ChatListV2ScrollRulesTests: XCTestCase {
         XCTAssertFalse(pull.storiesVanished(offset: .none))
         XCTAssertEqual(pull.inset, ChatListV2HeaderMetrics.storiesHeight)
     }
+
+    func testHeaderWithoutInlineSearchDoesNotReserveAFold() {
+        XCTAssertEqual(chatListV2HeaderInput(.known(30), searchScrollHeight: 0), 0)
+        XCTAssertEqual(chatListV2HeaderInput(.unknown, searchScrollHeight: 0), 0)
+        XCTAssertEqual(ChatListV2HeaderMetrics.kinks(allowsAvatarsExpansion: false, searchScrollHeight: 0), [0])
+        XCTAssertFalse(chatListV2ReleaseStops(offset: .known(30), velocityPointsPerMs: 0.5, storiesInset: 0, searchScrollHeight: 0))
+        XCTAssertNil(chatListV2SnapTarget(offset: .known(30), storiesInset: 0, storiesUnlocked: false, searchScrollHeight: 0))
+        XCTAssertNil(chatListV2RestPin(offset: .known(30), isMoving: false, searchScrollHeight: 0))
+        XCTAssertNil(chatListV2MatchedOffset(current: .known(300), other: .known(0), searchScrollHeight: 0))
+    }
+
+    func testHeaderWithoutInlineSearchStillFollowsStoriesPull() {
+        XCTAssertEqual(chatListV2HeaderInput(.known(-40), searchScrollHeight: 0), -40)
+        XCTAssertEqual(chatListV2SnapTarget(offset: .known(-40), storiesInset: 96, storiesUnlocked: true, searchScrollHeight: 0), -96)
+        XCTAssertEqual(chatListV2MatchedOffset(current: .known(-40), other: .known(0), searchScrollHeight: 0), -40)
+    }
 }

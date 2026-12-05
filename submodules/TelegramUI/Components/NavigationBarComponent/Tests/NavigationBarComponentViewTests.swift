@@ -1303,6 +1303,52 @@ final class NavigationBarComponentViewTests: XCTestCase {
         }
     }
 
+    func test_chatsSelectionReusesLeadingGlassAndHidesRightActions() throws {
+        let bar = ComponentView<Empty>()
+        let theme = self.makeTheme()
+        let proxy = self.fixedButton("proxy")
+        let done = self.fixedButton("done")
+        let ghost = NavigationBarComponent.Button(id: "ghostMode", content: proxy.content, joinsLeadingCapsule: true, action: { _ in })
+        let right = [self.fixedButton("compose"), self.fixedButton("story")]
+        func update(editing: Bool, transition: ComponentTransition) -> NavigationBarComponent.View {
+            let content = NavigationBarComponent.Content(title: .text("Chats"), back: nil, leftButton: editing ? done : proxy, additionalLeftButton: editing ? nil : ghost, rightButtons: editing ? [] : right, backPressed: {})
+            let size = bar.update(
+                transition: transition,
+                component: AnyComponent(NavigationBarComponent(theme: theme, strings: NavigationBarStrings(back: "Back", close: "Close", more: "More"), leftInset: 16.0, rightInset: 16.0, primaryContent: content, secondaryContent: nil, secondaryTransition: 0.0)),
+                environment: {},
+                containerSize: CGSize(width: 390.0, height: 44.0)
+            )
+            let view = bar.view as! NavigationBarComponent.View
+            view.frame = CGRect(origin: .zero, size: size)
+            return view
+        }
+
+        let view = update(editing: false, transition: .immediate)
+        view.inPlaceReduceMotion = { false }
+        let leadingGlass = try XCTUnwrap(view.leftButtonsBackgroundContainer)
+        let proxyView = try XCTUnwrap(view.leftButtonView(id: "proxy"))
+        let ghostView = try XCTUnwrap(view.leftButtonView(id: "ghostMode"))
+        XCTAssertNil(view.primaryContentView?.additionalLeftButtonBackground)
+        XCTAssertTrue(proxyView.isDescendant(of: leadingGlass))
+        XCTAssertTrue(ghostView.isDescendant(of: leadingGlass))
+        XCTAssertLessThan(proxyView.frame.midX, ghostView.frame.midX)
+
+        let transition = ComponentTransition.easeInOut(duration: 0.3)
+        _ = update(editing: true, transition: transition)
+        XCTAssertTrue(view.leftButtonsBackgroundContainer === leadingGlass)
+        XCTAssertNotNil(view.inPlaceStateForTesting(slot: .left))
+        self.settle(view)
+        XCTAssertEqual(leadingGlass.frame.width, 44.0)
+        XCTAssertNotNil(view.leftButtonView(id: "done"))
+        XCTAssertTrue(view.rightButtonViews.isEmpty)
+
+        _ = update(editing: false, transition: transition)
+        self.settle(view)
+        XCTAssertTrue(view.leftButtonsBackgroundContainer === leadingGlass)
+        XCTAssertEqual(leadingGlass.frame.width, 88.0)
+        XCTAssertEqual(view.rightButtonViews.count, 2)
+    }
+
     // Edit -> Done: the search pill is sucked into Done (its nearest remaining pill), its glass merged with Done's in one
     // container while it collapses, then gone; Done's glass is its own again.
     func test_inPlaceMerge_leavingPill_collapsesIntoTheNearestPill() {

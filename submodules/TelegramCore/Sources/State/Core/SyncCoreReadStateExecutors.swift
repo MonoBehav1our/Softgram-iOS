@@ -127,7 +127,7 @@ private func syncCoreReadStateAnswer(_ signal: Signal<SyncCoreReadStateAnswer, S
 private let syncCoreReadStatePeerNotStored = SyncCoreRequestError.definite(code: 0, description: "the peer is not stored")
 
 /// A chat's push: its local read state, read now, sent once.
-private func syncCorePeerReadPush(postbox: Postbox, network: Network, peerId: PeerId, addUpdateGroups: @escaping ([UpdateGroup]) -> Void) -> Signal<SyncCoreReadStateAnswer, NoError> {
+private func syncCorePeerReadPush(postbox: Postbox, network: Network, peerId: PeerId, refreshAutomaticOffline: @escaping (AutomaticOfflineRefreshSource) -> Void, addUpdateGroups: @escaping ([UpdateGroup]) -> Void) -> Signal<SyncCoreReadStateAnswer, NoError> {
     return postbox.transaction { transaction -> (Peer?, (MessageId.Namespace, PeerReadState)?) in
         return (transaction.getPeer(peerId), syncCoreLocalReadState(transaction: transaction, peerId: peerId))
     }
@@ -170,6 +170,9 @@ private func syncCorePeerReadPush(postbox: Postbox, network: Network, peerId: Pe
             default:
                 read = syncCoreReadStateRequest(network.request(Api.functions.messages.readHistory(peer: inputPeer, maxId: maxIncomingReadId)))
                 |> map { result -> Void in
+                    if peerId.namespace == Namespaces.Peer.CloudUser {
+                        refreshAutomaticOffline(.readHistory)
+                    }
                     switch result {
                     case let .affectedMessages(affectedMessagesData):
                         addUpdateGroups([.updatePts(pts: affectedMessagesData.pts, ptsCount: affectedMessagesData.ptsCount)])
@@ -350,7 +353,7 @@ extension AccountStateManager.Impl {
         } else {
             switch request {
             case .push:
-                signal = syncCorePeerReadPush(postbox: self.postbox, network: self.network, peerId: slot.peerId, addUpdateGroups: { [weak self] groups in
+                signal = syncCorePeerReadPush(postbox: self.postbox, network: self.network, peerId: slot.peerId, refreshAutomaticOffline: self.refreshAutomaticOffline, addUpdateGroups: { [weak self] groups in
                     self?.addUpdateGroups(groups)
                 })
             case .validate:

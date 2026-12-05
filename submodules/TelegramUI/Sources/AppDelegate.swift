@@ -994,29 +994,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }, dismissNativeController: {
             self.window?.rootViewController?.dismiss(animated: true, completion: nil)
         }, getAvailableAlternateIcons: {
-            if #available(iOS 10.3, *) {
-                var icons = [
-                    PresentationAppIcon(name: "BlueIcon", imageName: "BlueIcon", isDefault: buildConfig.isAppStoreBuild),
-                    PresentationAppIcon(name: "New2", imageName: "New2"),
-                    PresentationAppIcon(name: "New1", imageName: "New1"),
-                    PresentationAppIcon(name: "BlackIcon", imageName: "BlackIcon"),
-                    PresentationAppIcon(name: "BlueClassicIcon", imageName: "BlueClassicIcon"),
-                    PresentationAppIcon(name: "BlackClassicIcon", imageName: "BlackClassicIcon"),
-                    PresentationAppIcon(name: "BlueFilledIcon", imageName: "BlueFilledIcon"),
-                    PresentationAppIcon(name: "BlackFilledIcon", imageName: "BlackFilledIcon")
-                ]
-                if buildConfig.isInternalBuild {
-                    icons.append(PresentationAppIcon(name: "WhiteFilledIcon", imageName: "WhiteFilledIcon"))
-                }
-                
-                icons.append(PresentationAppIcon(name: "Premium", imageName: "Premium", isPremium: true))
-                icons.append(PresentationAppIcon(name: "PremiumTurbo", imageName: "PremiumTurbo", isPremium: true))
-                icons.append(PresentationAppIcon(name: "PremiumBlack", imageName: "PremiumBlack", isPremium: true))
-                
-                return icons
-            } else {
-                return []
-            }
+            return [
+                PresentationAppIcon(name: "Softgram", imageName: "SoftgramFlightPreview", isDefault: true),
+                PresentationAppIcon(name: "SoftgramOutline", imageName: "SoftgramOutlinePreview"),
+                PresentationAppIcon(name: "SoftgramInverse", imageName: "SoftgramInversePreview"),
+                PresentationAppIcon(name: "SoftgramGhost", imageName: "SoftgramGhostPreview")
+            ]
         }, getAlternateIconName: {
             if #available(iOS 10.3, *) {
                 return application.alternateIconName
@@ -1879,6 +1862,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         // state. Other roles (e.g. an external display) get no delegate at all, so they cannot
         // take the account offline or dismiss overlays while the app is foreground on the phone.
         if connectingSceneSession.role == .windowApplication {
+            // Apply the user's shortcut before the scene can bring the account online.
+            if let shortcutItem = options.shortcutItem, shortcutItem.type == ApplicationShortcutItemType.openAsGhost.rawValue {
+                SoftgramSettings.setGhostModeOption(.enabled, enabled: true)
+            }
             configuration.delegateClass = SceneDelegate.self
         }
         return configuration
@@ -3047,36 +3034,48 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func handleShortcutItem(_ shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
+        guard let type = ApplicationShortcutItemType(rawValue: shortcutItem.type) else {
+            completionHandler(false)
+            return
+        }
+        if type == .openAsGhost {
+            SoftgramSettings.setGhostModeOption(.enabled, enabled: true)
+            guard SoftgramSettings.currentGhostMode.contains(.enabled) else {
+                completionHandler(false)
+                return
+            }
+        }
+
         let _ = (self.sharedContextPromise.get()
         |> take(1)
         |> deliverOnMainQueue).start(next: { sharedContext in
-            let type = ApplicationShortcutItemType(rawValue: shortcutItem.type)
-            let immediately = type == .account
             let proceed: () -> Void = {
                 let _ = (self.context.get()
+                |> filter { type != .openAsGhost || $0 != nil }
                 |> take(1)
                 |> deliverOnMainQueue).start(next: { context in
-                    if let context = context {
-                        if let type = type {
-                            switch type {
-                                case .search:
-                                    context.openRootSearch()
-                                case .compose:
-                                    context.openRootCompose()
-                                case .camera:
-                                    context.openRootCamera()
-                                case .savedMessages:
-                                    self.openChatWhenReady(accountId: nil, peerId: context.context.account.peerId, threadId: nil, storyId: nil)
-                                case .account:
-                                    context.switchAccount()
-                                case .appIcon:
-                                    context.openAppIcon()
-                            }
-                        }
+                    guard let context else {
+                        return
+                    }
+                    switch type {
+                        case .openAsGhost:
+                            context.rootController.openChats()
+                        case .search:
+                            context.openRootSearch()
+                        case .compose:
+                            context.openRootCompose()
+                        case .camera:
+                            context.openRootCamera()
+                        case .savedMessages:
+                            self.openChatWhenReady(accountId: nil, peerId: context.context.account.peerId, threadId: nil, storyId: nil)
+                        case .account:
+                            context.switchAccount()
+                        case .appIcon:
+                            context.openAppIcon()
                     }
                 })
             }
-            if let appLockContext = sharedContext.sharedContext.appLockContext as? AppLockContextImpl, !immediately {
+            if let appLockContext = sharedContext.sharedContext.appLockContext as? AppLockContextImpl, type != .account {
                 let _ = (appLockContext.isCurrentlyLocked
                 |> filter { !$0 }
                 |> take(1)
@@ -3087,8 +3086,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 proceed()
             }
         })
+        // A locked app can defer navigation until the user unlocks it.
+        completionHandler(true)
     }
-    
+
     private func openNotificationSettingsWhenReady() {
         let _ = (self.authorizedContext()
         |> take(1)

@@ -139,6 +139,7 @@ public final class AccountStateManager {
         /// The app in the foreground, for every account it runs (`shouldKeepOnlinePresence` is the primary account's
         /// only).
         let applicationInForeground: Signal<Bool, NoError>
+        let refreshAutomaticOffline: (AutomaticOfflineRefreshSource) -> Void
         
         let auxiliaryMethods: AccountAuxiliaryMethods
         private let ignoresShortSentMessages: Bool
@@ -442,7 +443,8 @@ public final class AccountStateManager {
             storyRefreshContext: StoryRefreshContext,
             storyViewRefreshContext: StoryViewRefreshContext,
             useLeanSyncCore: Bool,
-            refsSkeletons: SyncCoreRefsSkeletons
+            refsSkeletons: SyncCoreRefsSkeletons,
+            refreshAutomaticOffline: @escaping (AutomaticOfflineRefreshSource) -> Void
         ) {
             self.queue = queue
             self.gapWaitTimeout = gapWaitTimeout
@@ -454,6 +456,7 @@ public final class AccountStateManager {
             self.callSessionManager = callSessionManager
             self.shouldKeepOnlinePresence = shouldKeepOnlinePresence
             self.applicationInForeground = applicationInForeground
+            self.refreshAutomaticOffline = refreshAutomaticOffline
             self.auxiliaryMethods = auxiliaryMethods
             self.ignoresShortSentMessages = ignoresShortSentMessages
             self.messagesRemovedContext = messagesRemovedContext
@@ -1468,6 +1471,7 @@ public final class AccountStateManager {
     
     public weak var starsContext: StarsContext?
     public weak var tonContext: StarsContext?
+    let refreshAutomaticOffline: (AutomaticOfflineRefreshSource) -> Void
     
     init(
         accountPeerId: PeerId,
@@ -1481,7 +1485,8 @@ public final class AccountStateManager {
         auxiliaryMethods: AccountAuxiliaryMethods,
         ignoresShortSentMessages: Bool,
         gapWaitTimeout: Double = AccountStateManager.defaultGapWaitTimeout,
-        useLeanSyncCore: Bool = false
+        useLeanSyncCore: Bool = false,
+        refreshAutomaticOffline: @escaping (AutomaticOfflineRefreshSource) -> Void = { _ in }
     ) {
         let queue = Queue(name: "AccountStateManager")
         
@@ -1490,6 +1495,7 @@ public final class AccountStateManager {
         self.postbox = postbox
         self.network = network
         self.auxiliaryMethods = auxiliaryMethods
+        self.refreshAutomaticOffline = refreshAutomaticOffline
         
         let messagesRemovedContext = self.messagesRemovedContext
         let refsSkeletons = self.refsSkeletons
@@ -1525,7 +1531,8 @@ public final class AccountStateManager {
                 storyRefreshContext: storyRefreshContext,
                 storyViewRefreshContext: storyViewRefreshContext,
                 useLeanSyncCore: useLeanSyncCore,
-                refsSkeletons: refsSkeletons
+                refsSkeletons: refsSkeletons,
+                refreshAutomaticOffline: refreshAutomaticOffline
             )
         })
         

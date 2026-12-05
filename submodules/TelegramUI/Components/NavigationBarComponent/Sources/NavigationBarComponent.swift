@@ -409,7 +409,12 @@ public final class NavigationBarComponent: Component {
         }
 
         private func applyPlattersDetached() {
-            let containers: [UIView] = ([self.leftButtonsBackgroundContainer].compactMap { $0 } as [UIView]) + self.rightBackgroundContainers
+            let leadingContainers = [
+                self.leftButtonsBackgroundContainer,
+                self.primaryContentView?.additionalLeftButtonBackground,
+                self.secondaryContentView?.additionalLeftButtonBackground
+            ].compactMap { $0 }
+            let containers = leadingContainers + self.rightBackgroundContainers
             for container in containers {
                 if self.plattersDetached || (self.isLeftCapsuleLent && container === self.leftButtonsBackgroundContainer) {
                     container.removeFromSuperview()
@@ -446,6 +451,10 @@ public final class NavigationBarComponent: Component {
         /// The row's back (or close) button, if it shows one.
         public var backButtonView: UIView? {
             return self.effectiveContentView?.backButtonView
+        }
+
+        public func leftButtonView(id: AnyHashable) -> UIView? {
+            return self.effectiveContentView?.leftButtonViews[id]?.view
         }
 
         public var rightButtonViews: [AnyHashable: UIView] {
@@ -556,6 +565,11 @@ public final class NavigationBarComponent: Component {
             if let leftButtonsBackgroundContainer = self.leftButtonsBackgroundContainer, sourceView.isDescendant(of: leftButtonsBackgroundContainer) {
                 return leftButtonsBackgroundContainer
             }
+            for contentView in [self.primaryContentView, self.secondaryContentView].compactMap({ $0 }) {
+                if let background = contentView.additionalLeftButtonBackground, sourceView.isDescendant(of: background) {
+                    return background
+                }
+            }
             for container in self.rightBackgroundContainers where sourceView.isDescendant(of: container) {
                 return container
             }
@@ -632,12 +646,20 @@ public final class NavigationBarComponent: Component {
             // mode) animates as iOS 27's glass does, on the bar's own capsules: see `startInPlaceChange`.
             // A badge is not an item change: the back button animates its own.
             var inPlaceLeft = false
+            var inPlaceAdditionalLeft = false
             var inPlaceRight = Set<Int>()
             // Whether a right pill comes or goes in place, merging with its neighbour.
             var inPlaceRightPillCountChanges = false
             if let previousPrimary = previousComponent?.primaryContent, let primary = component.primaryContent, component.secondaryContent == nil, previousComponent?.secondaryContent == nil, component.sideColumnLength == nil, previousComponent?.sideColumnLength == nil, !self.plattersDetached {
                 if !transition.animation.isImmediate {
-                    inPlaceLeft = previousPrimary.back != primary.back || navigationBarCapsuleItemsDiffer(previousPrimary.leftButton.map { [$0] } ?? [], primary.leftButton.map { [$0] } ?? [])
+                    let previousLeftButtons = previousPrimary.leadingButtons
+                    let leftButtons = primary.leadingButtons
+                    inPlaceLeft = previousPrimary.back != primary.back || navigationBarCapsuleItemsDiffer(previousLeftButtons, leftButtons)
+                    let wasEditing = previousPrimary.leftButton?.id == AnyHashable("done") && previousPrimary.additionalLeftButton == nil
+                    let isEditing = primary.leftButton?.id == AnyHashable("done") && primary.additionalLeftButton == nil
+                    let hadGhost = previousPrimary.leftButton?.id == AnyHashable("edit") && previousPrimary.separateLeadingButton?.id == AnyHashable("ghostMode")
+                    let hasGhost = primary.leftButton?.id == AnyHashable("edit") && primary.separateLeadingButton?.id == AnyHashable("ghostMode")
+                    inPlaceAdditionalLeft = !self.inPlaceReduceMotion() && ((hadGhost && isEditing) || (wasEditing && hasGhost))
                     // UIKit's sections change apart, compared by index from the edge.
                     let previousSections = navigationBarButtonPlacement(leftButton: previousPrimary.leftButton, rightButtons: previousPrimary.rightButtons, hasBack: previousPrimary.back != nil, columnLength: nil).rowRightSections
                     let sections = navigationBarButtonPlacement(leftButton: primary.leftButton, rightButtons: primary.rightButtons, hasBack: primary.back != nil, columnLength: nil).rowRightSections
@@ -656,6 +678,10 @@ public final class NavigationBarComponent: Component {
             }
             // The items leaving, as they are now.
             let leavingLeft = inPlaceLeft ? self.inPlaceLeavingItems(slot: .left) : nil
+            let leavingAdditionalLeft = inPlaceAdditionalLeft && component.primaryContent?.additionalLeftButton == nil ? self.inPlaceLeavingItems(slot: .additionalLeft) : nil
+            let previousLeadingFrame = (inPlaceAdditionalLeft ? self.leftButtonsBackgroundContainer : nil).map {
+                self.inPlaceCapsule(for: $0)?.frame(at: self.inPlaceTime) ?? $0.frame
+            }
             var leavingRight: [Int: NavigationBarInPlaceCapsule.Items] = [:]
             for index in inPlaceRight {
                 leavingRight[index] = self.inPlaceLeavingItems(slot: .right(index))
@@ -665,14 +691,19 @@ public final class NavigationBarComponent: Component {
             // Read only for a change in place (reading walks each glass's layers, and a slide lays the bar out every frame); a
             // later retint or merge reads it on demand.
             if inPlaceLeft || !inPlaceRight.isEmpty {
-                self.inPlacePressAtChange = Dictionary(([self.leftButtonsBackgroundContainer].compactMap { $0 } + self.rightBackgroundContainers).map { (ObjectIdentifier($0), self.inPlacePressReader($0)) }, uniquingKeysWith: { lhs, _ in lhs })
+                let leading = [self.leftButtonsBackgroundContainer, self.primaryContentView?.additionalLeftButtonBackground].compactMap { $0 }
+                self.inPlacePressAtChange = Dictionary((leading + self.rightBackgroundContainers).map { (ObjectIdentifier($0), self.inPlacePressReader($0)) }, uniquingKeysWith: { lhs, _ in lhs })
             }
-            self.inPlaceTintByHand = inPlaceRightPillCountChanges && self.glassMergesShapes() && !self.inPlaceReduceMotion()
+            self.inPlaceTintByHand = (inPlaceRightPillCountChanges || inPlaceAdditionalLeft) && self.glassMergesShapes() && !self.inPlaceReduceMotion()
             // A glass UIKit is pressing keeps its own edge inside a merged shape, so in a layout where pills merge a pressed
             // pill's glass is renewed before the layout touches it; the merge carries the press's scale on
             // (`lendInPlaceGlass`).
             if self.inPlaceTintByHand {
-                for container in self.rightBackgroundContainers where self.inPlacePressAtChange[ObjectIdentifier(container)]?.isPressed == true {
+                var changingContainers = inPlaceRightPillCountChanges ? self.rightBackgroundContainers : []
+                if inPlaceAdditionalLeft {
+                    changingContainers.append(contentsOf: [self.leftButtonsBackgroundContainer, self.primaryContentView?.additionalLeftButtonBackground].compactMap { $0 })
+                }
+                for container in changingContainers where self.inPlacePressAtChange[ObjectIdentifier(container)]?.isPressed == true {
                     container.renewGlass()
                 }
             }
@@ -715,6 +746,7 @@ public final class NavigationBarComponent: Component {
                 self.primaryContentView = nil
                 primaryContentView.removeFromSuperview()
                 primaryContentView.leftButtonsContainer.removeFromSuperview()
+                primaryContentView.additionalLeftButtonBackground?.removeFromSuperview()
                 for container in primaryContentView.rightPillContainers {
                     container.removeFromSuperview()
                 }
@@ -770,6 +802,7 @@ public final class NavigationBarComponent: Component {
                     primaryContentView.updateTransitionAsPrevious(fraction: 0.0, transition: transition, completion: {})
                     secondaryContentView.updateTransitionAsNext(fraction: 0.0, transition: transition, completion: { [weak secondaryContentView] in
                         secondaryContentView?.leftButtonsContainer.removeFromSuperview()
+                        secondaryContentView?.additionalLeftButtonBackground?.removeFromSuperview()
                         for container in secondaryContentView?.rightPillContainers ?? [] {
                             container.removeFromSuperview()
                         }
@@ -780,6 +813,7 @@ public final class NavigationBarComponent: Component {
                     })
                 } else {
                     secondaryContentView.leftButtonsContainer.removeFromSuperview()
+                    secondaryContentView.additionalLeftButtonBackground?.removeFromSuperview()
                     for container in secondaryContentView.rightPillContainers {
                         container.removeFromSuperview()
                     }
@@ -808,15 +842,18 @@ public final class NavigationBarComponent: Component {
             let rightEdge = availableSize.width - component.rightInset - component.trailingButtonsInset
 
             var leftButtonsEffectiveWidth: CGFloat = 0.0
+            var leadingButtonsEffectiveExtent: CGFloat = 0.0
             if let primaryContentView = self.primaryContentView, let secondaryContentView = self.secondaryContentView {
 
                 leftButtonsEffectiveWidth = primaryContentView.leftButtonsWidth * (1.0 - component.secondaryTransition) + secondaryContentView.leftButtonsWidth * component.secondaryTransition
+                leadingButtonsEffectiveExtent = primaryContentView.leadingButtonsExtent * (1.0 - component.secondaryTransition) + secondaryContentView.leadingButtonsExtent * component.secondaryTransition
 
                 primaryContentTransition.setFrame(view: primaryContentView.leftButtonsContainer, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: max(44.0, primaryContentView.leftButtonsWidth), height: 44.0)))
                 secondaryContentTransition.setFrame(view: secondaryContentView.leftButtonsContainer, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: max(44.0, secondaryContentView.leftButtonsWidth), height: 44.0)))
 
             } else if let primaryContentView = self.primaryContentView {
                 leftButtonsEffectiveWidth = primaryContentView.leftButtonsWidth
+                leadingButtonsEffectiveExtent = primaryContentView.leadingButtonsExtent
 
                 let primaryItemsTransition = primaryContentTransition.animation.isImmediate ? primaryContentTransition : itemsTransition
                 primaryItemsTransition.setFrame(view: primaryContentView.leftButtonsContainer, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: max(44.0, primaryContentView.leftButtonsWidth), height: 44.0)))
@@ -832,6 +869,14 @@ public final class NavigationBarComponent: Component {
             let leftButtonCount = visibleContentViews.reduce(0, { $0 + $1.leftButtonCount })
 
             let leftCapsuleTintColor = navigationBarGlassTintColor(self.effectiveContentView?.leftCapsuleTint ?? .generic, theme: component.theme)
+
+            let leadingX: CGFloat
+            if component.placesLeadingButtonsOnRight {
+                let widths = navigationBarRowActionWidths(leading: leadingButtonsEffectiveExtent, trailing: navigationBarRightButtonsExtent(rightPillMetrics), placesLeadingButtonsOnRight: true)
+                leadingX = rightEdge - widths.right
+            } else {
+                leadingX = component.leftInset
+            }
 
             if leftButtonsEffectiveWidth != 0.0 {
                 let leftButtonsBackgroundContainer: GlassContextExtractableContainer
@@ -851,14 +896,7 @@ public final class NavigationBarComponent: Component {
                     }
                 }
                 let leadingWidth = max(44.0, leftButtonsEffectiveWidth)
-                let x: CGFloat
-                if component.placesLeadingButtonsOnRight {
-                    let widths = navigationBarRowActionWidths(leading: leadingWidth, trailing: navigationBarRightButtonsExtent(rightPillMetrics), placesLeadingButtonsOnRight: true)
-                    x = rightEdge - widths.right
-                } else {
-                    x = component.leftInset
-                }
-                let leftButtonsContainerFrame = CGRect(x: x, y: 0.0, width: leadingWidth, height: 44.0)
+                let leftButtonsContainerFrame = CGRect(x: leadingX, y: 0.0, width: leadingWidth, height: 44.0)
                 if inPlaceLeft {
                     self.startInPlaceChange(container: leftButtonsBackgroundContainer, slot: .left, isNew: isNewCapsule, frame: leftButtonsContainerFrame, tintColor: leftCapsuleTintColor, isDark: component.theme.overallDarkAppearance, leaving: leavingLeft)
                 } else if let inPlace = self.inPlaceCapsule(for: leftButtonsBackgroundContainer) {
@@ -881,6 +919,23 @@ public final class NavigationBarComponent: Component {
                         })
                     }
                 }
+            }
+
+            if let primaryContentView = self.primaryContentView {
+                let partner: AdditionalLeadingMatch?
+                if let previousLeadingFrame, let container = self.leftButtonsBackgroundContainer {
+                    let target = self.inPlaceCapsule(for: container)?.targetFrame ?? container.frame
+                    partner = AdditionalLeadingMatch(container: container, source: previousLeadingFrame, target: target, tint: leftCapsuleTintColor)
+                } else {
+                    partner = nil
+                }
+                self.updateAdditionalLeadingCapsule(primaryContentView, originX: leadingX, visibility: 1.0 - component.secondaryTransition, theme: component.theme, transition: transition, partner: partner, leaving: leavingAdditionalLeft)
+            }
+            if let secondaryContentView = self.secondaryContentView {
+                self.updateAdditionalLeadingCapsule(secondaryContentView, originX: leadingX, visibility: component.secondaryTransition, theme: component.theme, transition: transition)
+            }
+            if let removedSecondaryContentView {
+                self.updateAdditionalLeadingCapsule(removedSecondaryContentView, originX: leadingX, visibility: 0.0, theme: component.theme, transition: transition)
             }
 
             let isDark = component.theme.overallDarkAppearance
@@ -1038,6 +1093,66 @@ public final class NavigationBarComponent: Component {
             }
             
             return availableSize
+        }
+
+        private struct AdditionalLeadingMatch {
+            let container: GlassContextExtractableContainer
+            let source: CGRect
+            let target: CGRect
+            let tint: GlassBackgroundView.TintColor
+        }
+
+        private func updateAdditionalLeadingCapsule(_ contentView: NavigationBarContentView, originX: CGFloat, visibility: CGFloat, theme: NavigationBarTheme, transition: ComponentTransition, partner: AdditionalLeadingMatch? = nil, leaving: NavigationBarInPlaceCapsule.Items? = nil) {
+            let width = contentView.additionalLeftButtonWidth
+            let tint = navigationBarGlassTintColor(contentView.additionalLeftButtonTint, theme: theme)
+            guard width > 0.0 else {
+                if let background = contentView.additionalLeftButtonBackground {
+                    if let partner {
+                        self.startInPlaceMatched(container: background, slot: .additionalLeft, isRemoval: true, frame: background.frame, partner: partner.container, partnerFrame: partner.target, partnerMove: (partner.source, partner.target), partnerTintColor: partner.tint, tintColor: tint, isDark: theme.overallDarkAppearance, leaving: leaving)
+                        contentView.additionalLeftButtonBackground = nil
+                    } else {
+                        self.finishInPlace(of: background)
+                        background.isUserInteractionEnabled = false
+                        transition.setAlpha(view: background, alpha: 0.0)
+                    }
+                }
+                return
+            }
+            let frame = CGRect(x: originX + contentView.additionalLeftButtonOffset, y: 0.0, width: width, height: 44.0)
+            let background: GlassContextExtractableContainer
+            let layoutTransition: ComponentTransition
+            let returning = partner.flatMap { partner in
+                self.inPlaceCapsules.first(where: { $0.slot == .additionalLeft && $0.isRemoved && $0.matched?.partner === partner.container })
+            }
+            if let current = contentView.additionalLeftButtonBackground {
+                background = current
+                layoutTransition = transition
+            } else {
+                background = returning?.container ?? GlassContextExtractableContainer()
+                contentView.additionalLeftButtonBackground = background
+                if contentView.additionalLeftButtonContainer.superview !== background.contentView {
+                    background.contentView.addSubview(contentView.additionalLeftButtonContainer)
+                }
+                background.alpha = partner == nil ? 0.0 : 1.0
+                layoutTransition = .immediate
+            }
+            if !self.plattersDetached, background.superview == nil {
+                self.addSubview(background)
+            }
+            if let partner {
+                background.alpha = 1.0
+                self.startInPlaceMatched(container: background, slot: .additionalLeft, isRemoval: false, frame: frame, source: returning?.frame(at: self.inPlaceTime), partner: partner.container, partnerFrame: partner.source, partnerMove: (partner.source, partner.target), partnerTintColor: partner.tint, tintColor: tint, isDark: theme.overallDarkAppearance, leaving: nil)
+                return
+            }
+            if let inPlace = self.inPlaceCapsule(for: background) {
+                self.retargetInPlace(inPlace, frame: frame, tintColor: tint, isDark: theme.overallDarkAppearance, transition: transition)
+            } else {
+                layoutTransition.setFrame(view: background, frame: frame)
+                layoutTransition.setFrame(view: contentView.additionalLeftButtonContainer, frame: CGRect(origin: .zero, size: frame.size))
+                background.update(size: frame.size, cornerRadius: 22.0, isDark: theme.overallDarkAppearance, tintColor: tint, isInteractive: true, transition: layoutTransition)
+            }
+            background.isUserInteractionEnabled = visibility > 0.5
+            transition.setAlpha(view: background, alpha: visibility * visibility)
         }
 
         /// A right pill's glass goes: dematerializing in place for an in-place change, else fading out with the layout.

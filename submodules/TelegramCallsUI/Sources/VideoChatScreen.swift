@@ -179,7 +179,7 @@ extension VideoChatCall {
         case let .group(groupCall):
             (groupCall as! PresentationGroupCallImpl).requestVideo(capturer: capturer, useFrontCamera: useFrontCamera)
         case let .conferenceSource(conferenceSource):
-            (conferenceSource as! PresentationCallImpl).requestVideo(capturer: capturer)
+            (conferenceSource as! PresentationCallImpl).requestVideo(capturer: capturer, useFrontCamera: useFrontCamera)
         }
     }
     
@@ -1019,8 +1019,8 @@ final class VideoChatScreenComponent: Component {
                     guard let self, let environment = self.environment, let currentCall = self.currentCall, ready else {
                         return
                     }
-                    var isFrontCamera = true
-                    let videoCapturer = OngoingCallVideoCapturer()
+                    var isFrontCamera = !SoftgramSettings.isFeatureEnabled(.startWithRearCamera)
+                    let videoCapturer = OngoingCallVideoCapturer(useFrontCamera: isFrontCamera)
                     let input = videoCapturer.video()
                     if let videoView = self.videoRenderingContext.makeView(input: input, blur: false) {
                         videoView.updateIsEnabled(true)

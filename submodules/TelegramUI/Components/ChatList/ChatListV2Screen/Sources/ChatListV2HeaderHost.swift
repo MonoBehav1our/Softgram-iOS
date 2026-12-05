@@ -57,6 +57,14 @@ final class ChatListV2HeaderHost {
         self.backPressed = backPressed
     }
 
+    var searchScrollHeight: CGFloat {
+        return self.model?.screen?.searchScrollHeight ?? ChatListV2HeaderMetrics.searchFold
+    }
+
+    func scrollInput(_ offset: ChatListV2ScrollOffset) -> CGFloat {
+        return chatListV2HeaderInput(offset, searchScrollHeight: self.searchScrollHeight)
+    }
+
     var headerView: ChatListNavigationBar.View? {
         return self.view.view as? ChatListNavigationBar.View
     }
@@ -109,6 +117,7 @@ final class ChatListV2HeaderHost {
             // A forum titles itself with its title component (the model's `chatListTitle` is nil there).
             chatListTitle: self.model?.chatTitleComponent != nil ? nil : (self.model?.chatListTitle ?? NetworkStatusTitle(text: title, activity: false, hasProxy: false, connectsViaProxy: false, isPasscodeSet: false, isManuallyLocked: false, peerStatus: nil)),
             leftButton: self.model?.leftButton,
+            additionalLeftButton: self.model?.ghostModeButton,
             rightButtons: self.model?.rightButtons ?? [],
             backPressed: self.previousItemPresent() ? { [weak self] in
                 self?.backPressed()
@@ -134,7 +143,7 @@ final class ChatListV2HeaderHost {
                 leftInset: environment.safeInsets.left,
                 rightInset: environment.safeInsets.right,
                 trailingButtonsInset: environment.navigationBarTrailingButtonsInset,
-                search: ChatListNavigationBar.Search(isEnabled: true),
+                search: self.model?.screen?.showsInlineSearch == false ? nil : ChatListNavigationBar.Search(isEnabled: true),
                 activeSearch: self.activeSearch,
                 primaryContent: content,
                 secondaryContent: self.secondaryModel.flatMap { model in
@@ -196,14 +205,14 @@ final class ChatListV2HeaderHost {
                     // resizes as the search field folds. Unrecorded, it stayed laid out for where the flight ends, so a
                     // flight to the top showed the tint at full strength under the folded tabs, ending in a hard line.
                     captures: [.masks],
-                    inputKey: { offset in
-                        return chatListV2HeaderInput(.known(offset))
+                    inputKey: { [weak self] offset in
+                        return self?.scrollInput(.known(offset)) ?? 0.0
                     },
                     kinks: { [weak self] in
                         guard let self else {
                             return []
                         }
-                        return ChatListV2HeaderMetrics.kinks(allowsAvatarsExpansion: self.currentAllowsAvatarsExpansion)
+                        return ChatListV2HeaderMetrics.kinks(allowsAvatarsExpansion: self.currentAllowsAvatarsExpansion, searchScrollHeight: self.searchScrollHeight)
                     },
                     excludedSubtrees: { [weak self] in
                         // Without the stories expansion the title row's component is the same at every offset, so
@@ -233,7 +242,7 @@ final class ChatListV2HeaderHost {
         guard let headerView = self.headerView else {
             return false
         }
-        let input = chatListV2HeaderInput(.known(offset))
+        let input = self.scrollInput(.known(offset))
         let allowsAvatarsExpansion = self.currentAllowsAvatarsExpansion
         switch mode {
         case .record:
@@ -257,6 +266,6 @@ final class ChatListV2HeaderHost {
             return
         }
         let allowsAvatarsExpansion = chatListV2AllowsAvatarsExpansion(startedAtTop: self.allowsAvatarsExpansion, storiesUnlocked: headerView.storiesUnlocked)
-        headerView.applyScroll(offset: chatListV2HeaderInput(offset), allowAvatarsExpansion: allowsAvatarsExpansion, forceUpdate: forceUpdate, transition: transition)
+        headerView.applyScroll(offset: self.scrollInput(offset), allowAvatarsExpansion: allowsAvatarsExpansion, forceUpdate: forceUpdate, transition: transition)
     }
 }

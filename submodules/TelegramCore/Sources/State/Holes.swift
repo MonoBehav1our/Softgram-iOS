@@ -793,6 +793,11 @@ func historyFillStore(transaction: Transaction, postbox: Postbox, source: FetchM
         case .threadFromChannel:
             location = .Random
         }
+        for message in answerToStore where message.attributes.contains(where: { $0 is EditedMessageAttribute }) {
+            if case let .Id(id) = message.id, let previous = transaction.getMessage(id) {
+                softgramArchivePreviousVersion(transaction: transaction, previous: previous, replacement: message)
+            }
+        }
         let _ = transaction.addMessages(answerToStore, location: location)
 
         // A candidate the server answered as gone but written again while the confirmation was in

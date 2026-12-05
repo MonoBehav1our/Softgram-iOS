@@ -23,8 +23,9 @@ public class OutgoingMessageInfoAttribute: MessageAttribute {
     public let bubbleUpEmojiOrStickersets: [ItemCollectionId]
     public let partialReference: PartialMediaReference?
     public let sendErrorCode: String?
+    public let sendNotBefore: Int64?
     
-    public init(uniqueId: Int64, flags: OutgoingMessageInfoFlags, acknowledged: Bool, correlationId: Int64?, bubbleUpEmojiOrStickersets: [ItemCollectionId], partialReference: PartialMediaReference?, sendErrorCode: String? = nil) {
+    public init(uniqueId: Int64, flags: OutgoingMessageInfoFlags, acknowledged: Bool, correlationId: Int64?, bubbleUpEmojiOrStickersets: [ItemCollectionId], partialReference: PartialMediaReference?, sendErrorCode: String? = nil, sendNotBefore: Int64? = nil) {
         self.uniqueId = uniqueId
         self.flags = flags
         self.acknowledged = acknowledged
@@ -32,6 +33,7 @@ public class OutgoingMessageInfoAttribute: MessageAttribute {
         self.bubbleUpEmojiOrStickersets = bubbleUpEmojiOrStickersets
         self.partialReference = partialReference
         self.sendErrorCode = sendErrorCode
+        self.sendNotBefore = sendNotBefore
     }
     
     required public init(decoder: PostboxDecoder) {
@@ -40,6 +42,7 @@ public class OutgoingMessageInfoAttribute: MessageAttribute {
         self.acknowledged = decoder.decodeInt32ForKey("ack", orElse: 0) != 0
         self.correlationId = decoder.decodeOptionalInt64ForKey("cid")
         self.sendErrorCode = decoder.decodeOptionalStringForKey("sendErrorCode")
+        self.sendNotBefore = decoder.decodeOptionalInt64ForKey("sendNotBefore")
         if let data = decoder.decodeDataForKey("bubbleUpEmojiOrStickersets") {
             self.bubbleUpEmojiOrStickersets = ItemCollectionId.decodeArrayFromBuffer(ReadBuffer(data: data))
         } else {
@@ -64,6 +67,9 @@ public class OutgoingMessageInfoAttribute: MessageAttribute {
         if let sendErrorCode = self.sendErrorCode {
             encoder.encodeString(sendErrorCode, forKey: "sendErrorCode")
         }
+        if let sendNotBefore = self.sendNotBefore {
+            encoder.encodeInt64(sendNotBefore, forKey: "sendNotBefore")
+        }
         let bubbleUpEmojiOrStickersetsBuffer = WriteBuffer()
         ItemCollectionId.encodeArrayToBuffer(self.bubbleUpEmojiOrStickersets, buffer: bubbleUpEmojiOrStickersetsBuffer)
         encoder.encodeData(bubbleUpEmojiOrStickersetsBuffer.makeData(), forKey: "bubbleUpEmojiOrStickersets")
@@ -75,14 +81,14 @@ public class OutgoingMessageInfoAttribute: MessageAttribute {
     }
     
     public func withUpdatedFlags(_ flags: OutgoingMessageInfoFlags) -> OutgoingMessageInfoAttribute {
-        return OutgoingMessageInfoAttribute(uniqueId: self.uniqueId, flags: flags, acknowledged: self.acknowledged, correlationId: self.correlationId, bubbleUpEmojiOrStickersets: self.bubbleUpEmojiOrStickersets, partialReference: self.partialReference, sendErrorCode: self.sendErrorCode)
+        return OutgoingMessageInfoAttribute(uniqueId: self.uniqueId, flags: flags, acknowledged: self.acknowledged, correlationId: self.correlationId, bubbleUpEmojiOrStickersets: self.bubbleUpEmojiOrStickersets, partialReference: self.partialReference, sendErrorCode: self.sendErrorCode, sendNotBefore: self.sendNotBefore)
     }
     
     func withSendErrorCode(_ code: String) -> OutgoingMessageInfoAttribute {
-        return OutgoingMessageInfoAttribute(uniqueId: self.uniqueId, flags: self.flags, acknowledged: self.acknowledged, correlationId: self.correlationId, bubbleUpEmojiOrStickersets: self.bubbleUpEmojiOrStickersets, partialReference: self.partialReference, sendErrorCode: code)
+        return OutgoingMessageInfoAttribute(uniqueId: self.uniqueId, flags: self.flags, acknowledged: self.acknowledged, correlationId: self.correlationId, bubbleUpEmojiOrStickersets: self.bubbleUpEmojiOrStickersets, partialReference: self.partialReference, sendErrorCode: code, sendNotBefore: self.sendNotBefore)
     }
 
     public func withUpdatedAcknowledged(_ acknowledged: Bool) -> OutgoingMessageInfoAttribute {
-        return OutgoingMessageInfoAttribute(uniqueId: self.uniqueId, flags: self.flags, acknowledged: acknowledged, correlationId: self.correlationId, bubbleUpEmojiOrStickersets: self.bubbleUpEmojiOrStickersets, partialReference: self.partialReference, sendErrorCode: self.sendErrorCode)
+        return OutgoingMessageInfoAttribute(uniqueId: self.uniqueId, flags: self.flags, acknowledged: acknowledged, correlationId: self.correlationId, bubbleUpEmojiOrStickersets: self.bubbleUpEmojiOrStickersets, partialReference: self.partialReference, sendErrorCode: self.sendErrorCode, sendNotBefore: self.sendNotBefore)
     }
 }

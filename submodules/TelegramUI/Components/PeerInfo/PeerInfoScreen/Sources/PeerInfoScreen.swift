@@ -391,6 +391,8 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     let sourceMessageId: EngineMessage.Id?
     var canDeleteReaction = false
     var dataDisposable: Disposable?
+    private var softgramMetadata = SoftgramProfileMetadata.current
+    private var softgramMetadataDisposable: Disposable?
     
     let activeActionDisposable = MetaDisposable()
     let logoutConfirmationDisposable = MetaDisposable()
@@ -2624,6 +2626,17 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             strongSelf.cachedDataPromise.set(.single(data.cachedData))
         })
         
+        if !self.isSettings && !self.isMediaOnly {
+            self.softgramMetadataDisposable = (SoftgramProfileMetadata.updates(context: context, peerId: peerId)
+            |> deliverOnMainQueue).startStrict(next: { [weak self] metadata in
+                guard let self, self.softgramMetadata != metadata else {
+                    return
+                }
+                self.softgramMetadata = metadata
+                self.requestLayout()
+            })
+        }
+
         self.customStatusDisposable = (self.customStatusPromise.get()
         |> deliverOnMainQueue).startStrict(next: { [weak self] value in
             guard let strongSelf = self else {
@@ -2764,6 +2777,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     
     deinit {
         self.dataDisposable?.dispose()
+        self.softgramMetadataDisposable?.dispose()
         self.walletStickersPreloadDisposable.dispose()
         self.hiddenMediaDisposable?.dispose()
         self.activeActionDisposable.dispose()
@@ -4599,60 +4613,69 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                     return
                 }
                 
-                var transitionIn: StoryContainerScreen.TransitionIn?
-                if let sourceView {
-                    transitionIn = StoryContainerScreen.TransitionIn(
-                        sourceView: sourceView,
-                        sourceRect: sourceView.bounds,
-                        sourceCornerRadius: sourceView.bounds.width * 0.5,
-                        sourceIsAvatar: false
-                    )
-                    sourceView.isHidden = true
+                guard let storyPresenter = self.controller else {
+                    return
                 }
-                
-                let storyContainerScreen = StoryContainerScreen(
-                    context: self.context,
-                    content: storyContent,
-                    transitionIn: transitionIn,
-                    transitionOut: { peerId, _ in
-                        if let sourceView {
-                            let destinationView = sourceView
-                            return StoryContainerScreen.TransitionOut(
-                                destinationView: destinationView,
-                                transitionView: StoryContainerScreen.TransitionView(
-                                    makeView: { [weak destinationView] in
-                                        let parentView = UIView()
-                                        if let copyView = destinationView?.snapshotContentTree(unhide: true) {
-                                            parentView.addSubview(copyView)
-                                        }
-                                        return parentView
-                                    },
-                                    updateView: { copyView, state, transition in
-                                        guard let view = copyView.subviews.first else {
+                StoryContainerScreen.confirmGhostModeBeforeOpening(context: self.context, peerId: member.id, parentController: storyPresenter) { [weak self, weak sourceView] in
+                    guard let self else {
+                        return nil
+                    }
+                    var transitionIn: StoryContainerScreen.TransitionIn?
+                    if let sourceView {
+                        transitionIn = StoryContainerScreen.TransitionIn(
+                            sourceView: sourceView,
+                            sourceRect: sourceView.bounds,
+                            sourceCornerRadius: sourceView.bounds.width * 0.5,
+                            sourceIsAvatar: false
+                        )
+                        sourceView.isHidden = true
+                    }
+
+                    let storyContainerScreen = StoryContainerScreen(
+                        context: self.context,
+                        content: storyContent,
+                        transitionIn: transitionIn,
+                        transitionOut: { [weak sourceView] _, _ in
+                            if let sourceView {
+                                let destinationView = sourceView
+                                return StoryContainerScreen.TransitionOut(
+                                    destinationView: destinationView,
+                                    transitionView: StoryContainerScreen.TransitionView(
+                                        makeView: { [weak destinationView] in
+                                            let parentView = UIView()
+                                            if let copyView = destinationView?.snapshotContentTree(unhide: true) {
+                                                parentView.addSubview(copyView)
+                                            }
+                                            return parentView
+                                        },
+                                        updateView: { copyView, state, transition in
+                                            guard let view = copyView.subviews.first else {
+                                                return
+                                            }
+                                            let size = state.sourceSize.interpolate(to: state.destinationSize, amount: state.progress)
+                                            transition.setPosition(view: view, position: CGPoint(x: size.width * 0.5, y: size.height * 0.5))
+                                            transition.setScale(view: view, scale: size.width / state.destinationSize.width)
+                                        },
+                                        insertCloneTransitionView: nil
+                                    ),
+                                    destinationRect: destinationView.bounds,
+                                    destinationCornerRadius: destinationView.bounds.width * 0.5,
+                                    destinationIsAvatar: false,
+                                    completed: { [weak sourceView] in
+                                        guard let sourceView else {
                                             return
                                         }
-                                        let size = state.sourceSize.interpolate(to: state.destinationSize, amount: state.progress)
-                                        transition.setPosition(view: view, position: CGPoint(x: size.width * 0.5, y: size.height * 0.5))
-                                        transition.setScale(view: view, scale: size.width / state.destinationSize.width)
-                                    },
-                                    insertCloneTransitionView: nil
-                                ),
-                                destinationRect: destinationView.bounds,
-                                destinationCornerRadius: destinationView.bounds.width * 0.5,
-                                destinationIsAvatar: false,
-                                completed: { [weak sourceView] in
-                                    guard let sourceView else {
-                                        return
+                                        sourceView.isHidden = false
                                     }
-                                    sourceView.isHidden = false
-                                }
-                            )
-                        } else {
-                            return nil
+                                )
+                            } else {
+                                return nil
+                            }
                         }
-                    }
-                )
-                self.controller?.push(storyContainerScreen)
+                    )
+                    self.controller?.push(storyContainerScreen)
+                    return storyContainerScreen
+                }
             })
         }
     }
@@ -5762,7 +5785,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             insets.left += sideInsets.sectionLeft
             insets.right += sideInsets.sectionRight
             
-            let items = self.isSettings ? settingsItems(data: self.data, context: self.context, presentationData: self.presentationData, interaction: self.interaction, isExpanded: self.headerNode.isAvatarExpanded) : infoItems(data: self.data, context: self.context, presentationData: self.presentationData, interaction: self.interaction, reactionSourceMessageId: self.reactionSourceMessageId, canDeleteReaction: self.canDeleteReaction, callMessages: self.callMessages, chatLocation: self.chatLocation, isOpenedFromChat: self.isOpenedFromChat, isMyProfile: self.isMyProfile)
+            let items = self.isSettings ? settingsItems(data: self.data, context: self.context, presentationData: self.presentationData, interaction: self.interaction, isExpanded: self.headerNode.isAvatarExpanded) : infoItems(data: self.data, context: self.context, presentationData: self.presentationData, interaction: self.interaction, reactionSourceMessageId: self.reactionSourceMessageId, canDeleteReaction: self.canDeleteReaction, callMessages: self.callMessages, chatLocation: self.chatLocation, isOpenedFromChat: self.isOpenedFromChat, isMyProfile: self.isMyProfile, softgramMetadata: self.softgramMetadata)
             
             contentHeight += headerHeight
             if !((self.isSettings || self.isMyProfile) && self.state.isEditing) {

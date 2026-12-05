@@ -246,7 +246,8 @@ public final class PresentationCallImpl: PresentationCall {
         self.peer = peer
         self.isVideo = startWithVideo
         if self.isVideo {
-            self.videoCapturer = OngoingCallVideoCapturer()
+            self.useFrontCamera = !SoftgramSettings.isFeatureEnabled(.startWithRearCamera)
+            self.videoCapturer = OngoingCallVideoCapturer(useFrontCamera: self.useFrontCamera)
             self.statePromise.set(PresentationCallState(state: isOutgoing ? .waiting : .ringing, videoState: .active(isScreencast: self.isScreencastActive, endpointId: ""), remoteVideoState: .inactive, remoteAudioState: .active, remoteBatteryLevel: .normal, supportsConferenceCalls: self.supportsConferenceCalls))
         } else {
             self.statePromise.set(PresentationCallState(state: isOutgoing ? .waiting : .ringing, videoState: self.isVideoPossible ? .inactive : .notAvailable, remoteVideoState: .inactive, remoteAudioState: .active, remoteBatteryLevel: .normal, supportsConferenceCalls: self.supportsConferenceCalls))
@@ -951,7 +952,7 @@ public final class PresentationCallImpl: PresentationCall {
                     
                     conferenceCall.setIsMuted(action: self.isMutedValue ? .muted(isPushToTalkActive: false) : .unmuted)
                     if let videoCapturer = self.videoCapturer {
-                        conferenceCall.requestVideo(capturer: videoCapturer)
+                        conferenceCall.requestVideo(capturer: videoCapturer, useFrontCamera: self.useFrontCamera)
                     }
                     
                     let waitForLocalVideo = self.videoCapturer != nil
@@ -1131,7 +1132,7 @@ public final class PresentationCallImpl: PresentationCall {
                                     
                                     conferenceCallContext.setIsMuted(action: self.isMutedValue ? .muted(isPushToTalkActive: false) : .unmuted)
                                     if let videoCapturer = self.videoCapturer {
-                                        conferenceCallContext.requestVideo(capturer: videoCapturer)
+                                        conferenceCallContext.requestVideo(capturer: videoCapturer, useFrontCamera: self.useFrontCamera)
                                     }
                                     
                                     self.ongoingContextStateDisposable = (combineLatest(queue: .mainQueue(),
@@ -1656,28 +1657,29 @@ public final class PresentationCallImpl: PresentationCall {
             return
         }
         if self.videoCapturer == nil {
-            let videoCapturer = OngoingCallVideoCapturer()
-            self.videoCapturer = videoCapturer
+            self.useFrontCamera = !SoftgramSettings.isFeatureEnabled(.startWithRearCamera)
+            self.videoCapturer = OngoingCallVideoCapturer(useFrontCamera: self.useFrontCamera)
         }
         if let videoCapturer = self.videoCapturer {
             if let conferenceCallContext = self.conferenceCallContext {
-                conferenceCallContext.requestVideo(capturer: videoCapturer)
+                conferenceCallContext.requestVideo(capturer: videoCapturer, useFrontCamera: self.useFrontCamera)
             } else if let ongoingContext = self.ongoingContext {
                 ongoingContext.requestVideo(videoCapturer)
             }
         }
     }
     
-    public func requestVideo(capturer: OngoingCallVideoCapturer) {
+    public func requestVideo(capturer: OngoingCallVideoCapturer, useFrontCamera: Bool = true) {
         if self.isMovedToConference {
             return
         }
         if self.videoCapturer == nil {
             self.videoCapturer = capturer
+            self.useFrontCamera = useFrontCamera
         }
         if let videoCapturer = self.videoCapturer {
             if let conferenceCallContext = self.conferenceCallContext {
-                conferenceCallContext.requestVideo(capturer: videoCapturer)
+                conferenceCallContext.requestVideo(capturer: videoCapturer, useFrontCamera: self.useFrontCamera)
             } else if let ongoingContext = self.ongoingContext {
                 ongoingContext.requestVideo(videoCapturer)
             }
@@ -1890,8 +1892,8 @@ public final class PresentationCallImpl: PresentationCall {
             return
         }
         if self.videoCapturer == nil {
-            let videoCapturer = OngoingCallVideoCapturer()
-            self.videoCapturer = videoCapturer
+            self.useFrontCamera = !SoftgramSettings.isFeatureEnabled(.startWithRearCamera)
+            self.videoCapturer = OngoingCallVideoCapturer(useFrontCamera: self.useFrontCamera)
         }
         
         self.videoCapturer?.makeOutgoingVideoView(requestClone: false, completion: { view, _ in

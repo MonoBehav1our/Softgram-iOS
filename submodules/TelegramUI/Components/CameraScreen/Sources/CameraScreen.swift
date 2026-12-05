@@ -3091,6 +3091,9 @@ public class CameraScreenImpl: ViewController, CameraScreen {
             if let chatParams = controller.mode.chatParams {
                 cameraFrontPosition = chatCameraInitialFrontPosition(storedFront: cameraFrontPosition, prefersFront: chatParams.prefersFrontCamera, fixesPosition: chatParams.fixesCameraPosition)
             }
+            if SoftgramSettings.isFeatureEnabled(.startWithRearCamera), controller.mode.chatParams?.fixesCameraPosition != true {
+                cameraFrontPosition = false
+            }
             
             self.codeFrameView = CameraCodeFrameView(frame: .zero)
             self.focusCrosshairsView = FocusCrosshairsView(frame: .zero)

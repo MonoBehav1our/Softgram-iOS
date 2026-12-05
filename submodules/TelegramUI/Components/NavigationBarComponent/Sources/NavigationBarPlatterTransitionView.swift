@@ -29,9 +29,8 @@ import GlassBackgroundComponent
 /// capsule by ~21% (height peak at ~0.11 s, width at ~0.15 s, width undershoot ~5% at ~0.33 s) and cross-fades its
 /// tint in ~0.2 s.
 ///
-/// None of this follows the transition's progress: UIKit hands the destination capsules over when a push or pop
-/// starts, and the springs run in time. A swipe back is the exception. The outgoing bar's capsules are pulled toward
-/// their counterparts by half the progress, on `Spring(0.2, 0)`, and the sets switch only on release or cancel.
+/// The capsules run on their own springs. A push or pop hands them to the destination bar at the start.
+/// For an interactive pop, that handoff waits until the gesture commits.
 public final class NavigationBarPlatterTransitionView: UIView {
     public struct Side {
         public var content: NavigationBarComponent.Content
@@ -84,12 +83,13 @@ public final class NavigationBarPlatterTransitionView: UIView {
     /// back circle, buttons capsule and trailing circle a bar has, in that order).
     enum Role: Hashable {
         case leading
+        case additionalLeading
         case trailing(Int)
         case column(Int)
 
         /// Every role, with right platters up to `rightCount` and column shapes up to `columnCount`.
         static func all(rightCount: Int, columnCount: Int) -> [Role] {
-            return [.leading] + (0 ..< rightCount).map { .trailing($0) } + (0 ..< columnCount).map { .column($0) }
+            return [.leading, .additionalLeading] + (0 ..< rightCount).map { .trailing($0) } + (0 ..< columnCount).map { .column($0) }
         }
 
         var rightIndex: Int? {
@@ -198,7 +198,7 @@ public final class NavigationBarPlatterTransitionView: UIView {
         var isMatched = false
         /// The platter a matched one collapses into or grows out of.
         var partner: Role?
-        /// It is a bar's title pill (`SideLayout.titlePillRole`), which only morphs with a platter in its own slot.
+        /// This is the title pill of a bar (`SideLayout.titlePillRole`).
         var isTitlePill = false
 
         init(role: Role, frame: CGRect, tint: GlassBackgroundView.TintColor, isDark: Bool) {
@@ -475,14 +475,23 @@ public final class NavigationBarPlatterTransitionView: UIView {
         var layout = SideLayout()
         layout.isDark = side.theme.overallDarkAppearance
         let rowMaxX = side.rowFrame.minX + size.width - side.rightInset - side.trailingButtonsInset
+        let leadingX = side.placesLeadingButtonsOnRight ? rowMaxX - contentView.rowActionWidths.right : side.rowFrame.minX + side.leftInset
         if contentView.leftButtonsWidth > 0.0 {
             let width = max(44.0, contentView.leftButtonsWidth)
-            let x = side.placesLeadingButtonsOnRight ? rowMaxX - contentView.rowActionWidths.right : side.rowFrame.minX + side.leftInset
-            layout.frames[.leading] = CGRect(x: x, y: side.rowFrame.minY, width: width, height: 44.0)
+            layout.frames[.leading] = CGRect(x: leadingX, y: side.rowFrame.minY, width: width, height: 44.0)
             contentView.leftButtonsContainer.frame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: 44.0))
             layout.itemViews[.leading] = contentView.leftButtonsContainer
             layout.tints[.leading] = navigationBarGlassTintColor(contentView.leftCapsuleTint, theme: side.theme)
             layout.signatures[.leading] = navigationBarCapsuleSignature(side.content, role: .leading, columnLength: side.columnFrame?.height, hidesColumnButtons: side.hidesColumnButtons)
+        }
+        if contentView.additionalLeftButtonWidth > 0.0 {
+            let size = CGSize(width: contentView.additionalLeftButtonWidth, height: 44.0)
+            let frame = CGRect(origin: CGPoint(x: leadingX + contentView.additionalLeftButtonOffset, y: side.rowFrame.minY), size: size)
+            layout.frames[.additionalLeading] = frame
+            contentView.additionalLeftButtonContainer.frame = CGRect(origin: .zero, size: size)
+            layout.itemViews[.additionalLeading] = contentView.additionalLeftButtonContainer
+            layout.tints[.additionalLeading] = navigationBarGlassTintColor(contentView.additionalLeftButtonTint, theme: side.theme)
+            layout.signatures[.additionalLeading] = navigationBarCapsuleSignature(side.content, role: .additionalLeading, columnLength: side.columnFrame?.height, hidesColumnButtons: side.hidesColumnButtons)
         }
         // Every pill is a right platter, by UIKit's section index from the edge.
         let rightPills = navigationBarRightPillMetrics(widths: contentView.rightPillWidths)
@@ -501,14 +510,13 @@ public final class NavigationBarPlatterTransitionView: UIView {
             }
             layout.signatures[role] = navigationBarCapsuleSignature(side.content, role: role, columnLength: side.columnFrame?.height, hidesColumnButtons: side.hidesColumnButtons)
         }
-        if let pill = side.titlePill, layout.frames[.trailing(1)] == nil, layout.frames.keys.filter({ $0.rightIndex != nil }).count <= 1 {
-            // The title's glass pill (the chat header) is the bar's second right platter (asked 2026-10-15): it morphs
-            // with the other bar's platter at that index, its contents (lent live) as its items.
-            layout.frames[.trailing(1)] = pill.frame
-            layout.itemViews[.trailing(1)] = pill.lendContent()
-            layout.tints[.trailing(1)] = navigationBarGlassTintColor(.generic, theme: side.theme)
-            layout.signatures[.trailing(1)] = ["titlePill", pill.signature]
-            layout.titlePillRole = .trailing(1)
+        let titlePillRole: Role = .trailing(1)
+        if let pill = side.titlePill, layout.frames[titlePillRole] == nil {
+            layout.frames[titlePillRole] = pill.frame
+            layout.itemViews[titlePillRole] = pill.lendContent()
+            layout.tints[titlePillRole] = navigationBarGlassTintColor(.generic, theme: side.theme)
+            layout.signatures[titlePillRole] = ["titlePill", pill.signature]
+            layout.titlePillRole = titlePillRole
         }
         if let columnFrame = side.columnFrame, let columnLayout = contentView.columnLayout {
             // Top to bottom (`sideColumnItemsLayout`), each shape the bar has taking the next slot.
@@ -576,7 +584,7 @@ public final class NavigationBarPlatterTransitionView: UIView {
         if view === self.columnBackWrappers[kind] {
             return contentView.columnBackContainer
         }
-        for container in [contentView.leftButtonsContainer, contentView.columnButtonsContainer, contentView.columnTrailingContainer] + contentView.rightPillContainers where container === view {
+        for container in [contentView.leftButtonsContainer, contentView.additionalLeftButtonContainer, contentView.columnButtonsContainer, contentView.columnTrailingContainer] + contentView.rightPillContainers where container === view {
             return container
         }
         return nil
@@ -631,7 +639,7 @@ public final class NavigationBarPlatterTransitionView: UIView {
                 let glows = fromSide?.trailingPressGlows ?? []
                 pressScale = index < scales.count ? scales[index] : 1.0
                 pressGlow = index < glows.count ? glows[index] : 0.0
-            case .column:
+            case .additionalLeading, .column:
                 pressScale = 1.0
                 pressGlow = 0.0
             }
@@ -684,6 +692,11 @@ public final class NavigationBarPlatterTransitionView: UIView {
         let motion = self.motion
         let rowFrame = (side == .bottom ? self.bottomSide : self.topSide)?.rowFrame ?? self.bounds
         let containerWidth = rowFrame.width
+        // The chat title branches from the same capsule as the avatar, and rejoins it on pop.
+        let matchesChatTitle = self.bottomLayout.signatures[.leading] == [AnyHashable("proxy"), AnyHashable("ghostMode")]
+            && self.bottomLayout.signatures[.trailing(0)]?.first == AnyHashable("compose")
+            && self.topSide?.content.back == .back
+            && self.topLayout.titlePillRole != nil
         // What an inserted right platter can grow out of: the other bar's right platters, not ones this switch creates
         // (UIKit matches an inserted entry to an old one only).
         let oldRight: [(role: Role, platter: Platter)] = self.platters.compactMap { role, platter in
@@ -753,11 +766,9 @@ public final class NavigationBarPlatterTransitionView: UIView {
                     platter.roundness = .constant(target.roundness[role] ?? 1.0, rest: .glass(0.001))
                     platter.isTitlePill = target.titlePillRole == role
                     let oldPartners = oldRight.filter { ($0.role.rightIndex ?? 0) < (role.rightIndex ?? 0) }
-                    if role.rightIndex != nil, !motion.reduce, !platter.isTitlePill, let partnerIndex = navigationBarNearestPartner(of: frame, among: oldPartners.map { $0.platter.frame(at: self.time) }) {
+                    if role.rightIndex != nil, !motion.reduce, (!platter.isTitlePill || matchesChatTitle), let partnerIndex = navigationBarNearestPartner(of: frame, among: oldPartners.map { $0.platter.frame(at: self.time) }) {
                         // Grows out of the other bar's nearest platter nearer the edge, as UIKit's inserted section matched
-                        // to an old one (UIKit's sections are contiguous, so an inserted one's partners are all nearer the
-                        // edge). Not a title pill: with no platter in its slot to morph from (Contacts has only its "+"),
-                        // it materializes in place (asked 2026-10-18).
+                        // to an old one (the inserted section's partners are nearer the edge).
                         let partner = oldPartners[partnerIndex]
                         let partnerTarget = target.frames[partner.role] ?? partner.platter.frame(at: self.time)
                         let start = self.startMatchedMorph(platter, source: partner.platter.frame(at: self.time), target: frame, appearing: true, containerWidth: containerWidth)
@@ -774,9 +785,9 @@ public final class NavigationBarPlatterTransitionView: UIView {
                 }
             } else if let platter = existing, !platter.isLeaving {
                 let targetPartners = targetRight.filter { ($0.role.rightIndex ?? 0) < (role.rightIndex ?? 0) }
-                if role.rightIndex != nil, !motion.reduce, !platter.isTitlePill, let partnerIndex = navigationBarNearestPartner(of: platter.frame(at: self.time), among: targetPartners.map(\.frame)) {
+                if role.rightIndex != nil, !motion.reduce, (!platter.isTitlePill || matchesChatTitle), let partnerIndex = navigationBarNearestPartner(of: platter.frame(at: self.time), among: targetPartners.map(\.frame)) {
                     // Collapses into this bar's nearest platter nearer the edge, as UIKit's removed section matched to a
-                    // new one. A title pill dematerializes in place instead, as it materializes.
+                    // new one.
                     let partner = targetPartners[partnerIndex]
                     let own = platter.frame(at: self.time)
                     let start = self.startMatchedMorph(platter, source: own, target: partner.frame, appearing: false, containerWidth: containerWidth)
@@ -1260,7 +1271,7 @@ public final class NavigationBarPlatterTransitionView: UIView {
 }
 
 /// What a capsule shows, to tell a change of its items, from where the bar places its buttons: the back button (with
-/// its badge) and the row's left button for the leading capsule, the row's right buttons for the trailing one; nil when
+/// its badge) and the row's left buttons for the leading capsule, the row's right buttons for the trailing one; nil when
 /// the bar has no such capsule. A column slot is signed by the shape that takes it (`navigationBarColumnShapeSignature`).
 private func navigationBarCapsuleSignature(_ content: NavigationBarComponent.Content, role: NavigationBarPlatterTransitionView.Role, columnLength: CGFloat?, hidesColumnButtons: Bool) -> [AnyHashable]? {
     let placement = navigationBarButtonPlacement(leftButton: content.leftButton, rightButtons: content.rightButtons, hasBack: content.back != nil, columnLength: columnLength)
@@ -1275,7 +1286,12 @@ private func navigationBarCapsuleSignature(_ content: NavigationBarComponent.Con
         if let leftButton = placement.rowLeftButton {
             signature.append(leftButton.id)
         }
+        if let button = content.joinedLeadingButton {
+            signature.append(button.id)
+        }
         return signature.isEmpty ? nil : signature
+    case .additionalLeading:
+        return content.separateLeadingButton.map { [$0.id] }
     case let .trailing(index):
         return index < placement.rowRightSections.count ? placement.rowRightSections[index].map { $0.id } : nil
     case .column:

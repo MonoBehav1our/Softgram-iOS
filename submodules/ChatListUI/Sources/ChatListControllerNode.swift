@@ -560,14 +560,10 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
             guard let self else {
                 return []
             }
-            // Where this list is a tab and the tab bar takes swipes (compact, the horizontal bar), the swipe away from the
-            // other folders at the first and the last one is the tab bar's, between tabs (`tabBarSwipeAllowedDirections`),
-            // and so is every swipe without folders: the story camera's swipe gives way to it (with the rightward
-            // direction gone at the first folder, `panGesture` never opens the camera). Anywhere else, as before.
+            guard self.availableFilters.count > 1, self.canBeginHorizontalSwipe else {
+                return []
+            }
             if let tabBarController = self.controller?.parent as? TabBarController, tabBarController.takesSwipesBetweenTabs {
-                guard self.availableFilters.count > 1, self.canBeginHorizontalSwipe else {
-                    return []
-                }
                 var directions: InteractiveTransitionGestureRecognizerDirections = [.leftCenter, .rightCenter]
                 if self.availableFilters.first?.id == self.selectedId {
                     directions.remove(.rightCenter)
@@ -577,35 +573,11 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
                 }
                 return directions
             }
-            guard self.availableFilters.count > 1 || (self.controller?.isStoryPostingAvailable == true && !(self.context.sharedContext.callManager?.hasActiveCall ?? false)) else {
-                return []
+            if self.availableFilters.first?.id == self.selectedId,
+               self.currentItemNode.isDragging || self.currentItemNode.isDeceleratingAfterTracking {
+                return [.leftCenter]
             }
-            guard case .chatList(.root) = self.location else {
-                return []
-            }
-            switch self.currentItemNode.visibleContentOffset() {
-            case let .known(value):
-                if value < -self.currentItemNode.tempTopInset {
-                    return []
-                }
-            case .none, .unknown:
-                break
-            }
-            if !self.currentItemNode.isNavigationInAFinalState {
-                return []
-            }
-            if self.currentItemNode.isDragging || self.currentItemNode.isDeceleratingAfterTracking {
-                if self.availableFilters.count <= 1 {
-                    return []
-                } else if self.availableFilters.first?.id == self.selectedId {
-                    return [.leftCenter]
-                }
-            }
-            if self.availableFilters.count > 1 {
-                return [.leftCenter, .rightCenter]
-            } else {
-                return [.rightEdge]
-            }
+            return [.leftCenter, .rightCenter]
         }, edgeWidth: .widthMultiplier(factor: 1.0 / 6.0, min: 22.0, max: 80.0))
         panRecognizer.delegate = self.wrappedGestureRecognizerDelegate
         panRecognizer.delaysTouchesBegan = false
@@ -680,29 +652,12 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
         let filtersLimit = self.filtersLimit.map { $0 + allChatsCount } ?? Int32(self.availableFilters.count)
         let maxFilterIndex = min(Int(filtersLimit), self.availableFilters.count) - 1
 
-        let canOpenStoryCamera = self.validLayout?.0.metrics.widthClass == .compact
-            && self.availableFilters.first?.id == self.selectedId
-            && !recognizer.currentAllowedDirections.intersection(.right).isEmpty
-            && self.controller?.isStoryPostingAvailable == true
-            && !(self.context.sharedContext.callManager?.hasActiveCall ?? false)
-        let hasLiveStream = canOpenStoryCamera && self.controller?.chatListHeaderView()?.storyPeerListView()?.isLiveStreaming == true
-        
         switch recognizer.state {
         case .began:
             self.onFilterSwitch?()
             
             self.transitionFractionOffset = 0.0
             if let (layout, navigationBarHeight, visualNavigationHeight, originalNavigationHeight, cleanNavigationBarHeight, insets, isReorderingFilters, isEditing, inlineNavigationLocation, inlineNavigationTransitionFraction, storiesInset) = self.validLayout, let itemNode = self.itemNodes[self.selectedId] {
-                if canOpenStoryCamera, !hasLiveStream, self.transitionFraction.isZero,
-                    (itemNode.layer.presentation()?.frame.minX ?? itemNode.frame.minX).isZero {
-                    let translation = recognizer.translation(in: self.view)
-                    if translation.x > 0.0 || (translation.x.isZero && recognizer.velocity(in: self.view).x > 0.0) {
-                        self.controller?.storyCameraPanGestureChanged(transitionFraction: translation.x / layout.size.width)
-                        if self.controller?.hasStoryCameraTransition == true {
-                            return
-                        }
-                    }
-                }
                 for (id, itemNode) in self.itemNodes {
                     if id != selectedId {
                         itemNode.emptyNode?.restartAnimation()
@@ -739,34 +694,8 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
                     return bandingStart + (1.0 - (1.0 / ((bandedOffset * coefficient / range) + 1.0))) * range
                 }
                 
-                if canOpenStoryCamera {
-                    if hasLiveStream {
-                        if translation.x >= 30.0 {
-                            self.panRecognizer?.cancel()
-                            
-                            self.controller?.displayContinueLiveStream()
-                        }
-                        return
-                    }
-                    
-                    let cameraIsAlreadyOpened = self.controller?.hasStoryCameraTransition ?? false
-                    if selectedIndex <= 0 && translation.x > 0.0 {
-                        transitionFraction = 0.0
-                        self.transitionFractionOffset = 0.0
-                        self.controller?.storyCameraPanGestureChanged(transitionFraction: translation.x / layout.size.width)
-                    } else if translation.x <= 0.0 && cameraIsAlreadyOpened {
-                        self.controller?.storyCameraPanGestureChanged(transitionFraction: 0.0)
-                    }
-                    
-                    if cameraIsAlreadyOpened || (self.controller?.hasStoryCameraTransition == true && self.transitionFraction.isZero && self.transitionFractionOffset.isZero && !self.isSwitchingCurrentItemFilterByDragging) {
-                        transitionFraction = 0.0
-                        return
-                    }
-                } else {
-                    if selectedIndex <= 0 && translation.x > 0.0 {
-                        let overscroll = translation.x
-                        transitionFraction = rubberBandingOffset(offset: overscroll, bandingStart: 0.0) / layout.size.width
-                    }
+                if selectedIndex <= 0 && translation.x > 0.0 {
+                    transitionFraction = rubberBandingOffset(offset: translation.x, bandingStart: 0.0) / layout.size.width
                 }
                 
                 if selectedIndex >= maxFilterIndex && translation.x < 0.0 {
@@ -787,7 +716,7 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
                 if let currentItemNode = self.currentItemNodeValue {
                     // From the header when it has an offset, so that this and the matching below agree (they differ from
                     // the current list's own while it is still loading).
-                    let isNavigationHidden = self.navigationBarScrollOffset.flatMap { ChatListNavigationOffset.isNavigationHidden(.known($0)) } ?? currentItemNode.listNode.isNavigationHidden
+                    let isNavigationHidden = self.navigationBarScrollOffset.flatMap { ChatListNavigationOffset.isNavigationHidden(.known($0), searchScrollHeight: currentItemNode.listNode.navigationSearchScrollHeight) } ?? currentItemNode.listNode.isNavigationHidden
                     for (_, itemNode) in self.itemNodes {
                         if itemNode !== currentItemNode {
                             itemNode.listNode.adjustScrollOffsetForNavigation(isNavigationHidden: isNavigationHidden)
@@ -828,22 +757,6 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
                     }
                 }
                 
-                let hasStoryCameraTransition = self.controller?.hasStoryCameraTransition ?? false
-                if hasStoryCameraTransition {
-                    if !self.transitionFraction.isZero || !self.transitionFractionOffset.isZero {
-                        self.transitionFraction = 0.0
-                        self.transitionFractionOffset = 0.0
-                        self.update(layout: layout, navigationBarHeight: navigationBarHeight, visualNavigationHeight: visualNavigationHeight, originalNavigationHeight: originalNavigationHeight, cleanNavigationBarHeight: cleanNavigationBarHeight, insets: insets, isReorderingFilters: isReorderingFilters, isEditing: isEditing, inlineNavigationLocation: inlineNavigationLocation, inlineNavigationTransitionFraction: inlineNavigationTransitionFraction, storiesInset: storiesInset, transition: .immediate)
-                    }
-                    let cancelled = recognizer.state == .cancelled
-                    self.controller?.storyCameraPanGestureEnded(transitionFraction: cancelled ? 0.0 : translation.x / layout.size.width, velocity: cancelled ? 0.0 : velocity.x)
-                    if self.isSwitchingCurrentItemFilterByDragging {
-                        self.isSwitchingCurrentItemFilterByDragging = false
-                        self.currentItemFilterUpdated?(self.currentItemFilter, self.transitionFraction, .immediate, false)
-                        self.pinnedHeaderDisplayFractionUpdated?(.immediate)
-                    }
-                    return
-                }
                 var applyNodeAsCurrent: ChatListFilterTabEntryId?
                 
                 if let directionIsToRight = directionIsToRight {
@@ -1914,7 +1827,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 leftInset: layout.safeInsets.left,
                 rightInset: layout.safeInsets.right,
                 trailingButtonsInset: layout.navigationBarTrailingButtonsInset,
-                search: ChatListNavigationBar.Search(isEnabled: true),
+                search: self.controller?.showsInlineSearch == false ? nil : ChatListNavigationBar.Search(isEnabled: true),
                 activeSearch: self.isSearchDisplayControllerActive,
                 primaryContent: headerContent?.primaryContent,
                 secondaryContent: headerContent?.secondaryContent,
@@ -1990,6 +1903,10 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
     }
     
+    private var searchScrollHeight: CGFloat {
+        return self.controller?.searchScrollHeight ?? ChatListNavigationBar.searchScrollHeight
+    }
+
     private func updateNavigationScrolling(navigationHeight: CGFloat, transition: ContainedViewLayoutTransition) {
         var mainOffset: CGFloat
         if let contentOffset = self.mainContainerNode.contentOffset, case let .known(value) = contentOffset {
@@ -2000,7 +1917,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         
         self.mainContainerNode.updateScrollingOffset(navigationHeight: navigationHeight, offset: mainOffset, transition: transition)
         
-        mainOffset = min(mainOffset, ChatListNavigationBar.searchScrollHeight)
+        mainOffset = min(mainOffset, self.searchScrollHeight)
         if abs(mainOffset) < 0.1 {
             mainOffset = 0.0
         }
@@ -2017,7 +1934,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             } else {
                 inlineOffset = navigationHeight
             }
-            inlineOffset = min(inlineOffset, ChatListNavigationBar.searchScrollHeight)
+            inlineOffset = min(inlineOffset, self.searchScrollHeight)
             if abs(inlineOffset) < 0.1 {
                 inlineOffset = 0.0
             }
@@ -2090,7 +2007,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         
         let navigationBarLayout = self.updateNavigationBar(layout: layout, deferScrollApplication: true, transition: ComponentTransition(transition))
         // The chat side list opens with its search shown, not scrolled under the header.
-        self.mainContainerNode.initialScrollingOffset = ((self.controller?.isSideList ?? false) ? 0.0 : ChatListNavigationBar.searchScrollHeight) + navigationBarLayout.storiesInset
+        self.mainContainerNode.initialScrollingOffset = ((self.controller?.isSideList ?? false) ? 0.0 : self.searchScrollHeight) + navigationBarLayout.storiesInset
         
         navigationBarHeight = navigationBarLayout.navigationHeight
         visualNavigationHeight = navigationBarLayout.navigationHeight
@@ -2347,11 +2264,11 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         let searchTips = await ApplicationSpecificNotice.getGlobalPostsSearch(accountManager: self.context.sharedContext.accountManager).get()
         contentNode.displayGlobalPostsNewBadge = searchTips < 3
         
-        self.searchDisplayController = SearchDisplayController(presentationData: self.presentationData, mode: .list, contentNode: contentNode, cancel: { [weak self] in
+        self.searchDisplayController = SearchDisplayController(presentationData: self.presentationData, mode: .list, placeholder: self.presentationData.strings.Common_Search, contentNode: contentNode, cancel: { [weak self] in
             if let requestDeactivateSearch = self?.requestDeactivateSearch {
                 requestDeactivateSearch()
             }
-        }, fieldStyle: placeholderNode?.fieldStyle ?? .modern, searchBarIsExternal: searchBarIsExternal)
+        }, fieldStyle: placeholderNode?.fieldStyle ?? .glass, searchBarIsExternal: searchBarIsExternal, placeListSearchBelowStatusBar: placeholderNode == nil)
         self.mainContainerNode.accessibilityElementsHidden = true
         self.inlineStackContainerNode?.accessibilityElementsHidden = true
                 
@@ -2368,10 +2285,12 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                     return
                 }
                 
-                if isSearchBar {
+                if isSearchBar, placeholderNode != nil {
                     if let navigationBarComponentView = self.navigationBarView.view as? ChatListNavigationBar.View {
                         navigationBarComponentView.searchContentNode?.addSubnode(subnode)
                     }
+                } else if isSearchBar {
+                    self.addSubnode(subnode)
                 } else {
                     self.insertSubnode(subnode, aboveSubnode: self.debugListView)
                 }
@@ -2461,7 +2380,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                             self.currentOverscrollItemExpansionTimestamp = nil
                             HapticFeedback().tap()
                             
-                            controller.openStories(peerId: peerId)
+                            controller.openStories(peerId: peerId, openCameraIfEmpty: false)
                         }
                     }
                 } else {
@@ -2522,7 +2441,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         
         if let clippedScrollOffset = navigationBarComponentView.clippedScrollOffset {
             let searchScrollOffset = clippedScrollOffset
-            if searchScrollOffset > 0.0 && searchScrollOffset < ChatListNavigationBar.searchScrollHeight {
+            if searchScrollOffset > 0.0 && searchScrollOffset < self.searchScrollHeight {
                 return true
             } else if clippedScrollOffset < 0.0 && clippedScrollOffset > -listView.tempTopInset {
                 return true
@@ -2564,11 +2483,11 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         
         if let clippedScrollOffset = navigationBarComponentView.clippedScrollOffset {
             let searchScrollOffset = clippedScrollOffset
-            if searchScrollOffset > 0.0 && searchScrollOffset < ChatListNavigationBar.searchScrollHeight {
-                if searchScrollOffset < ChatListNavigationBar.searchScrollHeight * 0.5 {
+            if searchScrollOffset > 0.0 && searchScrollOffset < self.searchScrollHeight {
+                if searchScrollOffset < self.searchScrollHeight * 0.5 {
                     let _ = listView.scrollToOffsetFromTop(0.0, animated: true)
                 } else {
-                    let _ = listView.scrollToOffsetFromTop(ChatListNavigationBar.searchScrollHeight, animated: true)
+                    let _ = listView.scrollToOffsetFromTop(self.searchScrollHeight, animated: true)
                 }
                 return true
             } else if clippedScrollOffset < 0.0 && clippedScrollOffset > -listView.tempTopInset {

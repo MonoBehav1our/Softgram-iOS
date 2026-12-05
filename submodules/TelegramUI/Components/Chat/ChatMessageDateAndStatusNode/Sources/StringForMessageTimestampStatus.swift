@@ -127,6 +127,13 @@ public func stringForMessageTimestampStatus(
     associatedData: ChatMessageItemAssociatedData,
     ignoreAuthor: Bool = false
 ) -> String {
+    if message.id.namespace == Namespaces.Message.SoftgramArchived {
+        let time = stringForMessageTimestamp(timestamp: message.timestamp, dateTimeFormat: dateTimeFormat, withSeconds: associatedData.showTimestampSeconds)
+        return "🗑 \(time)"
+    }
+    if associatedData.subject != .scheduledMessages, message._asMessage().ghostModeScheduleAttribute != nil, !message.flags.contains(.Failed) {
+        return ""
+    }
     if let adAttribute = message.adAttribute {
         switch adAttribute.messageType {
         case .sponsored:
@@ -163,7 +170,8 @@ public func stringForMessageTimestampStatus(
         timestamp = orignalDate
     }
     
-    var dateText = stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat)
+    let timeText = stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat, withSeconds: associatedData.showTimestampSeconds)
+    var dateText = timeText
     if timestamp == scheduleWhenOnlineTimestamp {
         dateText = "         "
     }
@@ -227,15 +235,15 @@ public func stringForMessageTimestampStatus(
         }
         if isFullEditedDate {
             if dayText.isEmpty {
-                dateText = strings.Message_EditTodayFullDateFormat(stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat)).string
+                dateText = strings.Message_EditTodayFullDateFormat(timeText).string
             } else {
-                dateText = strings.Message_EditFullDateFormat(dayText, stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat)).string
+                dateText = strings.Message_EditFullDateFormat(dayText, timeText).string
             }
         } else {
-            dateText = strings.Message_FullDateFormat(dayText, stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat)).string
+            dateText = strings.Message_FullDateFormat(dayText, timeText).string
         }
     } else if let forwardInfo = message.forwardInfo, forwardInfo.flags.contains(.isImported) {
-        dateText = strings.Message_ImportedDateFormat(dateStringForDay(strings: strings, dateTimeFormat: dateTimeFormat, timestamp: forwardInfo.date), stringForMessageTimestamp(timestamp: forwardInfo.date, dateTimeFormat: dateTimeFormat), dateText).string
+        dateText = strings.Message_ImportedDateFormat(dateStringForDay(strings: strings, dateTimeFormat: dateTimeFormat, timestamp: forwardInfo.date), stringForMessageTimestamp(timestamp: forwardInfo.date, dateTimeFormat: dateTimeFormat, withSeconds: associatedData.showTimestampSeconds), dateText).string
     }
     
     var authorTitle = messageTimestampStatusAuthorTitle(context: context, message: message, strings: strings, nameDisplayOrder: nameDisplayOrder)

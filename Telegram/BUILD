@@ -80,6 +80,20 @@ bool_flag(
 )
 
 bool_flag(
+    name = "enableShareExtension",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "shareExtensionOnlySetting",
+    flag_values = {
+        ":disableExtensions": "True",
+        ":enableShareExtension": "True",
+    },
+)
+
+bool_flag(
     name = "disableProvisioningProfiles",
     build_setting_default = False,
     visibility = ["//visibility:public"],
@@ -328,40 +342,20 @@ filegroup(
     ]),
 )
 
-alternate_icon_folders = [
-    "BlackIcon",
-    "BlackClassicIcon",
-    "BlackFilledIcon",
-    "BlueIcon",
-    "BlueClassicIcon",
-    "BlueFilledIcon",
-    "WhiteFilledIcon",
-    "New1",
-    "New2",
-    "Premium",
-    "PremiumBlack",
-    "PremiumTurbo",
-]
+filegroup(
+    name = "SoftgramIcons",
+    srcs = glob([
+        "Telegram-iOS/Softgram.icon/**/*",
+        "Telegram-iOS/SoftgramOutline.icon/**/*",
+        "Telegram-iOS/SoftgramInverse.icon/**/*",
+        "Telegram-iOS/SoftgramGhost.icon/**/*",
+    ]),
+)
 
-composer_icon_folders = ["Telegram"]
-
-[
-    filegroup(
-        name = "{}".format(name),
-        srcs = glob([
-            "Telegram-iOS/{}.alticon/*.png".format(name),
-        ]),
-    ) for name in alternate_icon_folders
-]
-
-[
-    filegroup(
-        name = "{}_icon".format(name),
-        srcs = glob([
-            "Telegram-iOS/{}.icon/**/*".format(name),
-        ]),
-    ) for name in composer_icon_folders
-]
+filegroup(
+    name = "SoftgramIconPreviews",
+    srcs = glob(["Telegram-iOS/SoftgramIconPreviews.xcassets/**/*"]),
+)
 
 filegroup(
     name = "LaunchScreen",
@@ -1109,6 +1103,8 @@ plist_fragment(
     <string>en</string>
     <key>CFBundleIdentifier</key>
     <string>{telegram_bundle_id}.Share</string>
+    <key>CFBundleDisplayName</key>
+    <string>Softgram</string>
     <key>CFBundleName</key>
     <string>Telegram</string>
     <key>CFBundlePackageType</key>
@@ -1192,7 +1188,6 @@ ios_extension(
         ":VersionInfoPlist",
         ":RequiredDeviceCapabilitiesPlist",
         ":BuildNumberInfoPlist",
-        ":AppNameInfoPlist",
     ],
     minimum_os_version = minimum_os_version,
     provisioning_profile = select({
@@ -1287,6 +1282,7 @@ swift_library(
 
 ios_extension(
     name = "NotificationContentExtension",
+    entitlements = ":ShareExtensionEntitlements.entitlements",
     bundle_id = "{telegram_bundle_id}.NotificationContent".format(
         telegram_bundle_id = telegram_bundle_id,
     ),
@@ -1697,6 +1693,7 @@ swift_library(
 
 ios_extension(
     name = "BroadcastUploadExtension",
+    entitlements = ":ShareExtensionEntitlements.entitlements",
     bundle_id = "{telegram_bundle_id}.BroadcastUpload".format(
         telegram_bundle_id = telegram_bundle_id,
     ),
@@ -1758,6 +1755,7 @@ plist_fragment(
 
 ios_extension(
     name = "NotificationServiceExtension" + notificationServiceExtensionVersion,
+    entitlements = ":ShareExtensionEntitlements.entitlements",
     bundle_id = "{telegram_bundle_id}.NotificationService".format(
         telegram_bundle_id = telegram_bundle_id,
     ),
@@ -1803,7 +1801,7 @@ plist_fragment(
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Telegram</string>
+    <string>Softgram</string>
     <key>CFBundleIdentifier</key>
     <string>{telegram_bundle_id}</string>
     <key>CFBundleName</key>
@@ -2049,13 +2047,11 @@ ios_application(
         ":RequiredDeviceCapabilitiesPlist",
         ":UrlTypesInfoPlist",
     ],
-    app_icons = [ ":{}_icon".format(name) for name in composer_icon_folders ],
-    alternate_icons = [
-        ":{}".format(name) for name in alternate_icon_folders
-    ],
+    app_icons = [":SoftgramIcons"],
+    primary_app_icon = "Softgram",
     resources = [
         ":LaunchScreen",
-        #":DefaultAppIcon",
+        ":SoftgramIconPreviews",
     ] + ([":WidgetRuntimeExtension_ExtensionPoint"] if telegram_has_widget_runtime_extension else []),
     frameworks = [
         ":MtProtoKitFramework",
@@ -2069,6 +2065,12 @@ ios_application(
         ":AppStringResources",
     ],
     extensions = select({
+        ":shareExtensionOnlySetting": [
+            ":ShareExtension",
+            ":NotificationContentExtension",
+            ":NotificationServiceExtension" + notificationServiceExtensionVersion,
+            ":BroadcastUploadExtension",
+        ],
         ":disableExtensionsSetting": [],
         "//conditions:default": [
             ":ShareExtension",

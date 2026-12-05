@@ -381,12 +381,21 @@ class ThemeSettingsAppIconItemNode: ListViewItemNode, ItemListItemNode {
                         }
                         imageNode.lockNode.image = strongSelf.lockImage
                         
-                        if let image = UIImage(named: icon.imageName, in: getAppBundle(), compatibleWith: nil) {
+                        let appearance = UITraitCollection(userInterfaceStyle: item.theme.overallDarkAppearance ? .dark : .light)
+                        if let image = UIImage(named: icon.imageName, in: getAppBundle(), compatibleWith: appearance) {
                             let selected = icon.name == item.currentIconName
 
                             var name = "Icon"
                             var bordered = true
                             switch icon.name {
+                                case "Softgram":
+                                    name = "Flight"
+                                case "SoftgramOutline":
+                                    name = "Outline"
+                                case "SoftgramInverse":
+                                    name = "Inverse"
+                                case "SoftgramGhost":
+                                    name = "Ghost"
                                 case "BlueIcon":
                                     name = item.strings.Appearance_AppIconDefault
                                 case "BlackIcon":

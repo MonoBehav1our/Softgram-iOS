@@ -755,6 +755,14 @@ private func getCurrentRenderedTotalUnreadCount(accountManager: AccountManager<T
     }
 }
 
+private func softgramIsMessageNotification(locKey: String) -> Bool {
+    guard locKey.hasPrefix("MESSAGE_") || locKey.hasPrefix("CHAT_MESSAGE_") || locKey.hasPrefix("CHANNEL_MESSAGE_") else {
+        return false
+    }
+    return !locKey.hasSuffix("_SECRET") && !locKey.hasSuffix("_NOTEXT")
+        && !["MESSAGE_SCREENSHOT", "MESSAGE_MUTED", "MESSAGE_DELETED"].contains(locKey)
+}
+
 @available(iOSApplicationExtension 10.0, iOS 10.0, *)
 private final class NotificationServiceHandler {
     private let queue: Queue
@@ -1152,7 +1160,8 @@ private final class NotificationServiceHandler {
                         action = .call(callData)
                     } else if let groupCallData {
                         action = .groupCall(groupCallData)
-                    } else if let locKey = payloadJson["loc-key"] as? String {
+                    } else if let locKey = payloadJson["loc-key"] as? String,
+                              ["SESSION_REVOKE", "MESSAGE_MUTED", "MESSAGE_DELETED", "READ_REACTION", "READ_HISTORY", "READ_STORIES"].contains(locKey) {
                         switch locKey {
                         case "SESSION_REVOKE":
                             action = .logout
@@ -1363,8 +1372,14 @@ private final class NotificationServiceHandler {
                                 // are left out: their category never routes through the search
                                 // intent, and the link would read the reacted-to message as new.
                                 if let messageIdValue, !isReaction {
+                                    let notificationText = content.body ?? ""
+                                    let notificationLocKey = payloadJson["loc-key"] as? String
+                                    let notificationThreadId = (payloadJson["topic_id"] as? String).flatMap(Int64.init)
                                     recordNotificationLink = stateManager.postbox.transaction { transaction -> Void in
                                         _internal_setNotificationRequestMessageId(transaction: transaction, requestIdentifier: requestIdentifier, messageId: messageIdValue)
+                                        if let notificationLocKey, softgramIsMessageNotification(locKey: notificationLocKey) {
+                                            _internal_softgramRememberNotifiedMessage(transaction: transaction, id: messageIdValue, threadId: notificationThreadId, text: notificationText)
+                                        }
                                     }
                                     |> ignoreValues
                                 }
@@ -2474,6 +2489,7 @@ private final class NotificationServiceHandler {
                             Logger.shared.log("NotificationService \(episode)", "Will delete messages \(ids)")
                             let mediaBox = stateManager.postbox.mediaBox
                             let _ = (stateManager.postbox.transaction { transaction -> Void in
+                                _internal_softgramArchiveNotifiedDeletions(transaction: transaction, ids: ids)
                                 _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, deleteMedia: true)
                             }
                             |> deliverOn(strongSelf.queue)).start(completed: {

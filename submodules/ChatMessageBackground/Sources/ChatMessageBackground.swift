@@ -185,8 +185,8 @@ public class ChatMessageBackground: ASDisplayNode {
     }
     
     public func currentCorners(bubbleCorners: PresentationChatBubbleCorners) -> (topLeftRadius: CGFloat, topRightRadius: CGFloat, bottomLeftRadius: CGFloat, bottomRightRadius: CGFloat, drawTail: Bool)? {
-        if !bubbleCorners.bubbleMode {
-            // Bubble mode off draws bubbles without a tail (see PrincipalThemeEssentialGraphics).
+        if !bubbleCorners.bubbleMode || bubbleCorners.hideTails {
+            // Match the tail-free background when calculating layout for the video transition.
             guard var corners = self.currentCornersWithTail(bubbleCorners: bubbleCorners) else {
                 return nil
             }

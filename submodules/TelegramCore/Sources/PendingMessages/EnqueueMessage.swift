@@ -617,8 +617,8 @@ private func enqueueEphemeralOutgoingMessage(transaction: Transaction, account: 
         transaction.storeMediaIfNotPresent(media: file)
     }
 
-    var flags = StoreMessageFlags()
-    flags.insert(.Sending)
+    let scheduleUnsupported = !isWelcomeTemplate && SoftgramSettings.usesGhostModeScheduling
+    var flags: StoreMessageFlags = scheduleUnsupported ? [.Failed] : [.Sending]
     if isWelcomeTemplate {
         flags.insert(.Incoming)
     }
@@ -635,8 +635,11 @@ private func enqueueEphemeralOutgoingMessage(transaction: Transaction, account: 
     }
 
     var attributes: [MessageAttribute] = filterMessageAttributesForEphemeralOutgoingMessage(requestedAttributes)
+    if !isWelcomeTemplate, !scheduleUnsupported {
+        markGhostModeChatReadOnAction(transaction: transaction, account: account, peerId: peerId, threadId: threadId)
+    }
     attributes.append(OutgoingMessageInfoAttribute(uniqueId: randomId, flags: infoFlags, acknowledged: false, correlationId: correlationId, bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets, partialReference: partialReference))
-    attributes.append(EphemeralOutgoingMessageAttribute(botPeerId: botPeerId, randomId: randomId, state: .sending, isWelcomeTemplate: isWelcomeTemplate))
+    attributes.append(EphemeralOutgoingMessageAttribute(botPeerId: botPeerId, randomId: randomId, state: scheduleUnsupported ? .failed : .sending, isWelcomeTemplate: isWelcomeTemplate))
 
     if let replyAttribute = replyMessageAttributeForEphemeralOutgoingMessage(transaction: transaction, peerId: peerId, replySubject: replyToMessageId) {
         attributes.append(replyAttribute)
@@ -660,7 +663,9 @@ private func enqueueEphemeralOutgoingMessage(transaction: Transaction, account: 
     }
     let storeMessage = StoreMessage(id: localId, customStableId: nil, globallyUniqueId: randomId, groupingKey: nil, threadId: threadId, timestamp: timestamp, flags: flags, tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: isWelcomeTemplate ? peerId : account.peerId, text: text, attributes: attributes, media: mediaList)
     let _ = transaction.addMessages([storeMessage], location: .Random)
-    markPendingEphemeralSend(transaction: transaction, peerId: peerId)
+    if !scheduleUnsupported {
+        markPendingEphemeralSend(transaction: transaction, peerId: peerId)
+    }
 
     return localId
 }
@@ -914,6 +919,24 @@ public func resendMessages(account: Account, messageIds: [MessageId]) -> Signal<
     }
 }
 
+func markGhostModeChatReadOnAction(transaction: Transaction, account: Account, peerId: PeerId, threadId: Int64?) {
+    guard SoftgramSettings.currentGhostMode.contains([.enabled, .messageReads, .readOnActions]), peerId != account.peerId else {
+        return
+    }
+    if let threadId {
+        if transaction.getPeer(peerId)?.isForumOrMonoForum == true {
+            _internal_markForumThreadAsReadInteractively(transaction: transaction, network: account.network, viewTracker: account.viewTracker, peerId: peerId, threadId: threadId)
+        } else if let top = transaction.getMessageHistoryThreadTopMessage(peerId: peerId, threadId: threadId, namespaces: [Namespaces.Message.Cloud]) {
+            addPendingThreadRead(transaction: transaction, peerId: peerId, threadId: threadId, maxId: top.id.id)
+        }
+    } else {
+        let namespace = peerId.namespace == Namespaces.Peer.SecretChat ? Namespaces.Message.SecretIncoming : Namespaces.Message.Cloud
+        if let index = transaction.getTopPeerMessageIndex(peerId: peerId, namespace: namespace) {
+            _internal_applyMaxReadIndexInteractively(transaction: transaction, stateManager: account.stateManager, index: index)
+        }
+    }
+}
+
 func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId, messages: [(Bool, EnqueueMessage)], disableAutoremove: Bool = false, transformGroupingKeysWithPeerId: Bool = false) -> [MessageId?] {
     /**
      * If it is a support account, mark messages as read here as they are
@@ -931,10 +954,54 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
         }
     }
     
+    let ghostModeSchedule: OutgoingScheduleInfoMessageAttribute?
+    if SoftgramSettings.usesGhostModeScheduling {
+        ghostModeSchedule = OutgoingScheduleInfoMessageAttribute(ghostModeScheduleTime: SoftgramSettings.ghostModeScheduleTime(serverTime: account.network.globalTime))
+    } else {
+        ghostModeSchedule = nil
+    }
+
+    func requiresGhostModeSchedule(_ message: EnqueueMessage) -> Bool {
+        guard ghostModeSchedule != nil, !message.attributes.contains(where: {
+            $0 is OutgoingScheduleInfoMessageAttribute || $0 is OutgoingQuickReplyMessageAttribute
+        }) else {
+            return false
+        }
+        // Service actions are part of the chat protocol and do not support scheduling.
+        if case let .message(_, _, _, mediaReference, _, _, _, _, _, _) = message, mediaReference?.media is TelegramMediaAction {
+            return false
+        }
+        return true
+    }
+
+    func cannotSchedule(_ message: EnqueueMessage) -> Bool {
+        return peerId.namespace == Namespaces.Peer.SecretChat || message.attributes.contains { $0 is PaidStarsMessageAttribute }
+    }
+
+    let messages = messages.map { transformedMedia, message -> (Bool, EnqueueMessage) in
+        if let ghostModeSchedule, requiresGhostModeSchedule(message), !cannotSchedule(message) {
+            return (transformedMedia, message.withUpdatedAttributes { $0 + [ghostModeSchedule] })
+        }
+        return (transformedMedia, message)
+    }
+    let immediateMessages = messages.filter { _, message in
+        !message.attributes.contains { $0 is OutgoingScheduleInfoMessageAttribute }
+            && !requiresGhostModeSchedule(message)
+    }
+    let immediateThreads = Set(immediateMessages.map { _, message -> Int64? in
+        switch message {
+        case let .message(_, _, _, _, threadId, _, _, _, _, _), let .forward(_, threadId, _, _, _):
+            return threadId
+        }
+    })
+    for threadId in immediateThreads {
+        markGhostModeChatReadOnAction(transaction: transaction, account: account, peerId: peerId, threadId: threadId)
+    }
+
     // Sending to a user whose chat still shows the report/block panel ends its suspicious state
     // (`CachedUserData.isSuspiciousPeer`): only the report and block flags go, so an Add Contact
     // offer stays. A scheduled message reaches no one yet and changes nothing.
-    if peerId.namespace == Namespaces.Peer.CloudUser, messages.contains(where: { !$0.1.attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }) }) {
+    if peerId.namespace == Namespaces.Peer.CloudUser, !immediateMessages.isEmpty {
         transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
             guard let current = current as? CachedUserData, current.isSuspiciousPeer, var peerStatusSettings = current.peerStatusSettings, peerStatusSettings.botInviterId == nil else {
                 return current
@@ -1003,7 +1070,7 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
         }
         updatedMessages.append((transformedMedia, updatedMessage))
     }
-    
+
     if let peer = transaction.getPeer(peerId), let accountPeer = transaction.getPeer(account.peerId) {
         let peerPresence = transaction.getPeerPresence(peerId: peerId)
         
@@ -1038,8 +1105,8 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
             }
 
             var attributes: [MessageAttribute] = []
-            var flags = StoreMessageFlags()
-            flags.insert(.Unsent)
+            // Keep a visible failed message when this route cannot honor a server schedule.
+            let flags: StoreMessageFlags = requiresGhostModeSchedule(message) && cannotSchedule(message) ? [.Failed] : [.Unsent]
             
             var randomId: Int64 = 0
             arc4random_buf(&randomId, 8)

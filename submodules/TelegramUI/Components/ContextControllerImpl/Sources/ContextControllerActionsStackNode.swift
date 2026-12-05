@@ -44,6 +44,7 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
     private let balancedTitleLabel = ComponentView<Empty>()
     private let subtitleNode: ImmediateTextNode
     private let iconNode: ASImageNode
+    private var iconTheme: PresentationTheme?
     private let additionalIconNode: ASImageNode
     private var badgeIconNode: ASImageNode?
     private var animationNode: AnimationNode?
@@ -206,6 +207,7 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
     
     public func setItem(item: ContextMenuActionItem) {
         self.item = item
+        self.iconTheme = nil
         self.accessibilityLabel = item.text
         self.accessibilityTraits = item.accessibilityIsSelected ? [.button, .selected] : [.button]
     }
@@ -375,6 +377,8 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
         
         self.subtitleNode.attributedText = subtitle
         
+        let iconThemeChanged = self.iconTheme !== presentationData.theme
+        self.iconTheme = presentationData.theme
         var iconSize: CGSize?
         if let iconSource = self.item.iconSource {
             iconSize = iconSource.size
@@ -389,10 +393,12 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
                     strongSelf.iconNode.image = image
                 }).strict()
             }
-        } else if let image = self.iconNode.image {
-            iconSize = image.size
         } else if let animationName = self.item.animationName {
-            if self.animationNode == nil {
+            if let animationNode = self.animationNode {
+                if iconThemeChanged {
+                    animationNode.setColors(colors: ["__allcolors__": titleColor])
+                }
+            } else {
                 let animationNode = AnimationNode(animation: animationName, colors: ["__allcolors__": titleColor], scale: 1.0)
                 animationNode.loop(count: 3)
                 self.addSubnode(animationNode)
@@ -400,9 +406,10 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
             }
             iconSize = CGSize(width: 24.0, height: 24.0)
         } else {
-            let iconImage = self.item.icon(presentationData.theme)
-            self.iconNode.image = iconImage
-            iconSize = iconImage?.size
+            if iconThemeChanged {
+                self.iconNode.image = self.item.icon(presentationData.theme)
+            }
+            iconSize = self.iconNode.image?.size
         }
         
         if let iconAnimation = self.item.iconAnimation {

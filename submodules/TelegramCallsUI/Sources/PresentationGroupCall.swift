@@ -3374,8 +3374,8 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     
     public func makeOutgoingVideoView(requestClone: Bool, completion: @escaping (PresentationCallVideoView?, PresentationCallVideoView?) -> Void) {
         if self.videoCapturer == nil {
-            let videoCapturer = OngoingCallVideoCapturer()
-            self.videoCapturer = videoCapturer
+            self.useFrontCamera = !SoftgramSettings.isFeatureEnabled(.startWithRearCamera)
+            self.videoCapturer = OngoingCallVideoCapturer(useFrontCamera: self.useFrontCamera)
         }
 
         guard let videoCapturer = self.videoCapturer else {
@@ -3520,12 +3520,12 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     
     public func requestVideo() {
         if self.videoCapturer == nil {
-            let videoCapturer = OngoingCallVideoCapturer()
-            self.videoCapturer = videoCapturer
+            self.useFrontCamera = !SoftgramSettings.isFeatureEnabled(.startWithRearCamera)
+            self.videoCapturer = OngoingCallVideoCapturer(useFrontCamera: self.useFrontCamera)
         }
 
         if let videoCapturer = self.videoCapturer {
-            self.requestVideo(capturer: videoCapturer)
+            self.requestVideo(capturer: videoCapturer, useFrontCamera: self.useFrontCamera)
 
             var stateValue = self.stateValue
             stateValue.isMyVideoActive = true

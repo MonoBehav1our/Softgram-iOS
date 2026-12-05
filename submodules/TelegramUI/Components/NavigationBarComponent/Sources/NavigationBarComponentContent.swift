@@ -142,6 +142,8 @@ extension NavigationBarComponent {
         /// A pill of its own even where UIKit's rule would put it with its neighbours (an icon beside icons): UIKit's
         /// `sharesBackground = false` (`navigationBarRightSections`).
         public let requiresOwnSection: Bool
+        /// An additional leading button shares the main leading button’s glass.
+        public let joinsLeadingCapsule: Bool
         /// iPhone Duo: stays in the row rather than moving into the side column (`navigationBarIsColumnItem`), for a
         /// button that takes turns with a text button in the same place (Done after Edit).
         public let staysInRow: Bool
@@ -170,7 +172,7 @@ extension NavigationBarComponent {
         /// way to make (News's switch carries the tab bar item's long-press menu, Reload Feed and Mark All as Read).
         public let accessibilityActions: [AccessibilityAction]
 
-        public init(id: AnyHashable, content: Content, isEnabled: Bool = true, tint: Tint = .generic, overflow: OverflowInfo? = nil, requiresOwnSection: Bool = false, staysInRow: Bool = false, glassCornerRadius: CGFloat? = nil, action: @escaping (UIView) -> Void, contextAction: ((UIView, ContextGesture?) -> Void)? = nil, accessibilityValue: String? = nil, accessibilityLabel: String? = nil, accessibilityActions: [AccessibilityAction] = []) {
+        public init(id: AnyHashable, content: Content, isEnabled: Bool = true, tint: Tint = .generic, overflow: OverflowInfo? = nil, requiresOwnSection: Bool = false, joinsLeadingCapsule: Bool = false, staysInRow: Bool = false, glassCornerRadius: CGFloat? = nil, action: @escaping (UIView) -> Void, contextAction: ((UIView, ContextGesture?) -> Void)? = nil, accessibilityValue: String? = nil, accessibilityLabel: String? = nil, accessibilityActions: [AccessibilityAction] = []) {
             self.id = id
             self.glassCornerRadius = glassCornerRadius
             self.content = content
@@ -178,6 +180,7 @@ extension NavigationBarComponent {
             self.tint = tint
             self.overflow = overflow
             self.requiresOwnSection = requiresOwnSection
+            self.joinsLeadingCapsule = joinsLeadingCapsule
             self.staysInRow = staysInRow
             self.action = action
             self.contextAction = contextAction
@@ -187,7 +190,7 @@ extension NavigationBarComponent {
         }
 
         public func withOverflow(_ overflow: OverflowInfo?) -> Button {
-            return Button(id: self.id, content: self.content, isEnabled: self.isEnabled, tint: self.tint, overflow: overflow, requiresOwnSection: self.requiresOwnSection, staysInRow: self.staysInRow, glassCornerRadius: self.glassCornerRadius, action: self.action, contextAction: self.contextAction, accessibilityValue: self.accessibilityValue, accessibilityLabel: self.accessibilityLabel, accessibilityActions: self.accessibilityActions)
+            return Button(id: self.id, content: self.content, isEnabled: self.isEnabled, tint: self.tint, overflow: overflow, requiresOwnSection: self.requiresOwnSection, joinsLeadingCapsule: self.joinsLeadingCapsule, staysInRow: self.staysInRow, glassCornerRadius: self.glassCornerRadius, action: self.action, contextAction: self.contextAction, accessibilityValue: self.accessibilityValue, accessibilityLabel: self.accessibilityLabel, accessibilityActions: self.accessibilityActions)
         }
 
         /// Actions are not compared: they are recreated on every update. The VoiceOver actions are compared by name.
@@ -207,7 +210,7 @@ extension NavigationBarComponent {
             if lhs.overflow != rhs.overflow {
                 return false
             }
-            if lhs.requiresOwnSection != rhs.requiresOwnSection {
+            if lhs.requiresOwnSection != rhs.requiresOwnSection || lhs.joinsLeadingCapsule != rhs.joinsLeadingCapsule {
                 return false
             }
             if lhs.staysInRow != rhs.staysInRow {
@@ -217,6 +220,9 @@ extension NavigationBarComponent {
                 return false
             }
             if lhs.accessibilityLabel != rhs.accessibilityLabel {
+                return false
+            }
+            if (lhs.contextAction == nil) != (rhs.contextAction == nil) {
                 return false
             }
             if lhs.accessibilityValue != rhs.accessibilityValue {
@@ -250,6 +256,20 @@ extension NavigationBarComponent {
         public let back: Back?
         /// Shown after the back button when both exist.
         public let leftButton: Button?
+        /// A leading button in the navigation row, with its own glass unless it joins the leading capsule.
+        public let additionalLeftButton: Button?
+
+        var joinedLeadingButton: Button? {
+            return self.additionalLeftButton?.joinsLeadingCapsule == true ? self.additionalLeftButton : nil
+        }
+
+        var separateLeadingButton: Button? {
+            return self.additionalLeftButton?.joinsLeadingCapsule == true ? nil : self.additionalLeftButton
+        }
+
+        var leadingButtons: [Button] {
+            return [self.leftButton, self.joinedLeadingButton].compactMap { $0 }
+        }
         /// `rightButtons[0]` is the rightmost.
         public let rightButtons: [Button]
         public let backPressed: () -> Void
@@ -258,10 +278,11 @@ extension NavigationBarComponent {
         /// A long press on the back button (the chat's navigation stack); nil leaves it a plain button.
         public let backContextAction: ((UIView, ContextGesture) -> Void)?
 
-        public init(title: Title, back: Back?, leftButton: Button?, rightButtons: [Button], backPressed: @escaping () -> Void, badge: String? = nil, backContextAction: ((UIView, ContextGesture) -> Void)? = nil) {
+        public init(title: Title, back: Back?, leftButton: Button?, additionalLeftButton: Button? = nil, rightButtons: [Button], backPressed: @escaping () -> Void, badge: String? = nil, backContextAction: ((UIView, ContextGesture) -> Void)? = nil) {
             self.title = title
             self.back = back
             self.leftButton = leftButton
+            self.additionalLeftButton = additionalLeftButton
             self.rightButtons = rightButtons
             self.backPressed = backPressed
             self.badge = badge
@@ -278,7 +299,7 @@ extension NavigationBarComponent {
             if lhs.back != rhs.back {
                 return false
             }
-            if lhs.leftButton != rhs.leftButton {
+            if lhs.leftButton != rhs.leftButton || lhs.additionalLeftButton != rhs.additionalLeftButton {
                 return false
             }
             if lhs.rightButtons != rhs.rightButtons {

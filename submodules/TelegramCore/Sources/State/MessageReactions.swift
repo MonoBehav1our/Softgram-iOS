@@ -31,6 +31,11 @@ public func updateMessageReactionsInteractively(account: Account, messageIds: [M
         var messagesByGroupId: [Int64: [Message]] = [:]
         
         let messages = messageIds.compactMap { transaction.getMessage($0) }
+        if !reactions.isEmpty {
+            for message in messages {
+                markGhostModeChatReadOnAction(transaction: transaction, account: account, peerId: message.id.peerId, threadId: message.threadId)
+            }
+        }
         for message in messages {
             if let groupingKey = message.groupingKey {
                 if messagesByGroupId[groupingKey] == nil {
@@ -174,6 +179,9 @@ public func updateMessageReactionsInteractively(account: Account, messageIds: [M
 
 func _internal_sendStarsReactionsInteractively(account: Account, messageId: MessageId, count: Int, privacy: TelegramPaidReactionPrivacy?) -> Signal<TelegramPaidReactionPrivacy, NoError> {
     return account.postbox.transaction { transaction -> TelegramPaidReactionPrivacy in
+        if count > 0, let message = transaction.getMessage(messageId) {
+            markGhostModeChatReadOnAction(transaction: transaction, account: account, peerId: message.id.peerId, threadId: message.threadId)
+        }
         transaction.setPendingMessageAction(type: .sendStarsReaction, id: messageId, action: SendStarsReactionsAction(randomId: Int64.random(in: Int64.min ... Int64.max)))
         var resolvedPrivacyValue: TelegramPaidReactionPrivacy = .default
         transaction.updateMessage(messageId, update: { currentMessage in

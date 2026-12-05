@@ -223,7 +223,7 @@ final class NavigationBarTransitionRendererImpl: NavigationBarTransitionRenderer
         var bottomContent = navigationBarTransitionCapsuleContent(bottomState)
         if !self.bottomExclusions.nodes.isEmpty {
             let excluded = Set(self.bottomExclusions.nodes.map { ObjectIdentifier($0) })
-            bottomContent = NavigationBarComponent.Content(title: bottomContent.title, back: bottomContent.back, leftButton: bottomContent.leftButton, rightButtons: bottomContent.rightButtons.filter { button in
+            bottomContent = NavigationBarComponent.Content(title: bottomContent.title, back: bottomContent.back, leftButton: bottomContent.leftButton, additionalLeftButton: bottomContent.additionalLeftButton, rightButtons: bottomContent.rightButtons.filter { button in
                 if case let .node(node) = button.content {
                     return !excluded.contains(ObjectIdentifier(node))
                 }
@@ -324,13 +324,13 @@ func navigationBarTransitionCapsuleContent(_ state: NavigationBarComponentTransi
 /// The capsules' copy of a content: no title (each bar's own title rides its screen, as in UIKit). Screen nodes stay
 /// as they are: the renderer lends them to the capsules (`NavigationBarNodeLoan`).
 func navigationBarCapsuleContent(_ content: NavigationBarComponent.Content) -> NavigationBarComponent.Content {
-    return NavigationBarComponent.Content(title: .text(""), back: content.back, leftButton: content.leftButton, rightButtons: content.rightButtons, backPressed: content.backPressed, badge: content.badge, backContextAction: content.backContextAction)
+    return NavigationBarComponent.Content(title: .text(""), back: content.back, leftButton: content.leftButton, additionalLeftButton: content.additionalLeftButton, rightButtons: content.rightButtons, backPressed: content.backPressed, badge: content.badge, backContextAction: content.backContextAction)
 }
 
 /// The screen nodes among a content's buttons.
 func navigationBarContentNodes(_ content: NavigationBarComponent.Content) -> [ASDisplayNode] {
     var nodes: [ASDisplayNode] = []
-    for button in [content.leftButton].compactMap({ $0 }) + content.rightButtons {
+    for button in [content.leftButton, content.additionalLeftButton].compactMap({ $0 }) + content.rightButtons {
         if case let .node(node) = button.content {
             nodes.append(node)
         }

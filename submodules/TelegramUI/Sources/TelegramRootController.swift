@@ -206,12 +206,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     public func addRootControllers(showCallsTab: Bool, showNewsTab: Bool) {
         let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings)
         tabBarController.navigationPresentation = .master
-        // The server's killswitch for swipes between tabs: any value turns them off, from the next swipe on.
-        tabBarController.swipesBetweenTabsDisabled = { [weak self] in
-            guard let self else {
-                return false
-            }
-            return self.context.getAppConfigValue("ios_killswitch_disable_tab_swipe") != nil
+        tabBarController.swipesBetweenTabsDisabled = { true }
+        tabBarController.openSearch = { [weak self] in
+            self?.openChatsController(activateSearch: true)
         }
         let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: !GlobalExperimentalSettings.isAppStoreBuild, isSideList: false)
         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
@@ -270,7 +267,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         controllers.append(accountSettingsController)
                 
         let chatsIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0
-        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : chatsIndex)
+        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : chatsIndex, searchAfter: chatListController)
         
         self.contactsController = contactsController
         self.callListController = callListController
@@ -303,7 +300,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         if let currentController = rootTabController.currentController, !controllers.contains(where: { $0 === currentController }) {
             selectedIndex = controllers.firstIndex(where: { $0 === self.chatListController })
         }
-        rootTabController.setControllers(controllers, selectedIndex: selectedIndex)
+        rootTabController.setControllers(controllers, selectedIndex: selectedIndex, searchAfter: self.chatListController)
     }
     
     public func openChatsController(activateSearch: Bool, filter: ChatListSearchFilter = .chats, query: String? = nil) {

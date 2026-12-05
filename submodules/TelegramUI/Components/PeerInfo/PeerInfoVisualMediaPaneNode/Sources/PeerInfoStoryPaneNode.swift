@@ -1941,130 +1941,139 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
                 self.pendingOpenListContext = nil
                 self.itemGrid.isUserInteractionEnabled = true
                 
-                var transitionIn: StoryContainerScreen.TransitionIn?
-                
-                let story = item.story
-                var foundItem: SparseItemGridDisplayItem?
-                var foundItemLayer: SparseItemGridLayer?
-                self.itemGrid.forEachVisibleItem { item in
-                    guard let itemLayer = item.layer as? ItemLayer else {
-                        return
-                    }
-                    foundItem = item
-                    if let listItem = itemLayer.item, listItem.story.id == story.id {
-                        foundItemLayer = itemLayer
-                    }
+                guard let storyPresenter = navigationController.topViewController as? ViewController else {
+                    return
                 }
-                if let foundItemLayer {
-                    let itemRect = self.itemGrid.frameForItem(layer: foundItemLayer)
-                    transitionIn = StoryContainerScreen.TransitionIn(
-                        sourceView: self.view,
-                        sourceRect: self.itemGrid.view.convert(itemRect, to: self.view),
-                        sourceCornerRadius: 0.0,
-                        sourceIsAvatar: false
-                    )
-                    
-                    if let blurLayer = foundItem?.blurLayer {
-                        let transition = ComponentTransition(animation: .curve(duration: 0.25, curve: .easeInOut))
-                        transition.setAlpha(layer: blurLayer, alpha: 0.0)
-                    }
-                }
-                
-                let storyContainerScreen = StoryContainerScreen(
-                    context: self.context,
-                    content: listContext,
-                    transitionIn: transitionIn,
-                    transitionOut: { [weak self] _, itemId in
-                        guard let self else {
-                            return nil
-                        }
-                        
-                        var foundItem: SparseItemGridDisplayItem?
-                        var foundItemLayer: SparseItemGridLayer?
-                        self.itemGrid.forEachVisibleItem { item in
-                            guard let itemLayer = item.layer as? ItemLayer else {
-                                return
-                            }
-                            foundItem = item
-                            if let listItem = itemLayer.item, AnyHashable(listItem.story.id) == itemId {
-                                foundItemLayer = itemLayer
-                            }
-                        }
-                        if let foundItemLayer {
-                            if let blurLayer = foundItem?.blurLayer {
-                                let transition = ComponentTransition(animation: .curve(duration: 0.25, curve: .easeInOut))
-                                transition.setAlpha(layer: blurLayer, alpha: 1.0)
-                            }
-                            
-                            let itemRect = self.itemGrid.frameForItem(layer: foundItemLayer)
-                            return StoryContainerScreen.TransitionOut(
-                                destinationView: self.view,
-                                transitionView: StoryContainerScreen.TransitionView(
-                                    makeView: { [weak foundItemLayer] in
-                                        return ItemTransitionView(itemLayer: foundItemLayer)
-                                    },
-                                    updateView: { view, state, transition in
-                                        (view as? ItemTransitionView)?.update(state: state, transition: transition)
-                                    },
-                                    insertCloneTransitionView: { [weak self] view in
-                                        guard let self else {
-                                            return
-                                        }
-                                        self.addToTransitionSurface(view: view)
-                                    }
-                                ),
-                                destinationRect: self.itemGrid.view.convert(itemRect, to: self.view),
-                                destinationCornerRadius: 0.0,
-                                destinationIsAvatar: false,
-                                completed: {}
-                            )
-                        }
-                        
+                StoryContainerScreen.confirmGhostModeBeforeOpening(context: self.context, peerId: item.storyId.peerId, parentController: storyPresenter) { [weak self] in
+                    guard let self else {
                         return nil
                     }
-                )
-                storyContainerScreen.performReorderAction = { [weak self] in
-                    guard let self else {
-                        return
+                    var transitionIn: StoryContainerScreen.TransitionIn?
+
+                    let story = item.story
+                    var foundItem: SparseItemGridDisplayItem?
+                    var foundItemLayer: SparseItemGridLayer?
+                    self.itemGrid.forEachVisibleItem { item in
+                        guard let itemLayer = item.layer as? ItemLayer else {
+                            return
+                        }
+                        foundItem = item
+                        if let listItem = itemLayer.item, listItem.story.id == story.id {
+                            foundItemLayer = itemLayer
+                        }
                     }
-                    self.beginReordering()
-                }
-                
-                self.hiddenMediaDisposable?.dispose()
-                self.hiddenMediaDisposable = (storyContainerScreen.focusedItem
-                |> deliverOnMainQueue).start(next: { [weak self] itemId in
-                    guard let self else {
-                        return
+                    if let foundItemLayer {
+                        let itemRect = self.itemGrid.frameForItem(layer: foundItemLayer)
+                        transitionIn = StoryContainerScreen.TransitionIn(
+                            sourceView: self.view,
+                            sourceRect: self.itemGrid.view.convert(itemRect, to: self.view),
+                            sourceCornerRadius: 0.0,
+                            sourceIsAvatar: false
+                        )
+
+                        if let blurLayer = foundItem?.blurLayer {
+                            let transition = ComponentTransition(animation: .curve(duration: 0.25, curve: .easeInOut))
+                            transition.setAlpha(layer: blurLayer, alpha: 0.0)
+                        }
                     }
-                    if let itemId {
-                        let anyAmount = self.itemInteraction.hiddenStories.isEmpty
-                        self.itemInteraction.hiddenStories = Set([itemId])
-                        if let items = self.items, let item = items.items.first(where: { $0.id == AnyHashable(itemId.id) }) {
-                            self.itemGrid.ensureItemVisible(index: item.index, anyAmount: anyAmount)
-                            
-                            if !anyAmount {
-                                var foundItemLayer: SparseItemGridLayer?
-                                self.itemGrid.forEachVisibleItem { item in
-                                    guard let itemLayer = item.layer as? ItemLayer else {
-                                        return
-                                    }
-                                    if let listItem = itemLayer.item, listItem.story.id == itemId.id {
-                                        foundItemLayer = itemLayer
-                                    }
+
+                    let storyContainerScreen = StoryContainerScreen(
+                        context: self.context,
+                        content: listContext,
+                        transitionIn: transitionIn,
+                        transitionOut: { [weak self] _, itemId in
+                            guard let self else {
+                                return nil
+                            }
+
+                            var foundItem: SparseItemGridDisplayItem?
+                            var foundItemLayer: SparseItemGridLayer?
+                            self.itemGrid.forEachVisibleItem { item in
+                                guard let itemLayer = item.layer as? ItemLayer else {
+                                    return
                                 }
-                                if let foundItemLayer {
-                                    self.ensureRectVisible?(self.view, self.itemGrid.frameForItem(layer: foundItemLayer))
+                                foundItem = item
+                                if let listItem = itemLayer.item, AnyHashable(listItem.story.id) == itemId {
+                                    foundItemLayer = itemLayer
                                 }
                             }
+                            if let foundItemLayer {
+                                if let blurLayer = foundItem?.blurLayer {
+                                    let transition = ComponentTransition(animation: .curve(duration: 0.25, curve: .easeInOut))
+                                    transition.setAlpha(layer: blurLayer, alpha: 1.0)
+                                }
+
+                                let itemRect = self.itemGrid.frameForItem(layer: foundItemLayer)
+                                return StoryContainerScreen.TransitionOut(
+                                    destinationView: self.view,
+                                    transitionView: StoryContainerScreen.TransitionView(
+                                        makeView: { [weak foundItemLayer] in
+                                            return ItemTransitionView(itemLayer: foundItemLayer)
+                                        },
+                                        updateView: { view, state, transition in
+                                            (view as? ItemTransitionView)?.update(state: state, transition: transition)
+                                        },
+                                        insertCloneTransitionView: { [weak self] view in
+                                            guard let self else {
+                                                return
+                                            }
+                                            self.addToTransitionSurface(view: view)
+                                        }
+                                    ),
+                                    destinationRect: self.itemGrid.view.convert(itemRect, to: self.view),
+                                    destinationCornerRadius: 0.0,
+                                    destinationIsAvatar: false,
+                                    completed: {}
+                                )
+                            }
+
+                            return nil
                         }
-                    } else {
-                        self.itemInteraction.hiddenStories = Set()
+                    )
+                    storyContainerScreen.performReorderAction = { [weak self] in
+                        guard let self else {
+                            return
+                        }
+                        self.beginReordering()
                     }
-                    
-                    self.updateHiddenItems()
-                })
-                
-                navigationController.pushViewController(storyContainerScreen)
+
+                    self.hiddenMediaDisposable?.dispose()
+                    self.hiddenMediaDisposable = (storyContainerScreen.focusedItem
+                    |> deliverOnMainQueue).start(next: { [weak self] itemId in
+                        guard let self else {
+                            return
+                        }
+                        if let itemId {
+                            let anyAmount = self.itemInteraction.hiddenStories.isEmpty
+                            self.itemInteraction.hiddenStories = Set([itemId])
+                            if let items = self.items, let item = items.items.first(where: { $0.id == AnyHashable(itemId.id) }) {
+                                self.itemGrid.ensureItemVisible(index: item.index, anyAmount: anyAmount)
+
+                                if !anyAmount {
+                                    var foundItemLayer: SparseItemGridLayer?
+                                    self.itemGrid.forEachVisibleItem { item in
+                                        guard let itemLayer = item.layer as? ItemLayer else {
+                                            return
+                                        }
+                                        if let listItem = itemLayer.item, listItem.story.id == itemId.id {
+                                            foundItemLayer = itemLayer
+                                        }
+                                    }
+                                    if let foundItemLayer {
+                                        self.ensureRectVisible?(self.view, self.itemGrid.frameForItem(layer: foundItemLayer))
+                                    }
+                                }
+                            }
+                        } else {
+                            self.itemInteraction.hiddenStories = Set()
+                        }
+
+                        self.updateHiddenItems()
+                    })
+
+                    navigationController.pushViewController(storyContainerScreen)
+                    return storyContainerScreen
+                }
             })
         }
 

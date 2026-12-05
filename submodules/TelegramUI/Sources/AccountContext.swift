@@ -1063,6 +1063,31 @@ public final class AccountContextImpl: AccountContext {
     }
     
     public func requestCall(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void) {
+        guard let callManager = self.sharedContext.callManager else {
+            return
+        }
+        // Switching away from an active call already requires confirmation.
+        if SoftgramSettings.isFeatureEnabled(.callConfirmation), !callManager.hasActiveCall, !callManager.hasActiveGroupCall {
+            let _ = (self.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
+            |> deliverOnMainQueue).start(next: { [weak self] peer in
+                guard let self, let peer else {
+                    return
+                }
+                let strings = self.sharedContext.currentPresentationData.with { $0.strings }
+                let callTitle = isVideo ? strings.UserInfo_TelegramVideoCall : strings.UserInfo_TelegramCall
+                self.sharedContext.mainWindow?.present(textAlertController(context: self, title: callTitle, text: peer.compactDisplayTitle, actions: [
+                    TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
+                    TextAlertAction(type: .defaultAction, title: callTitle, action: { [weak self] in
+                        self?.requestConfirmedCall(peerId: peerId, isVideo: isVideo, completion: completion)
+                    })
+                ]), on: .root)
+            })
+        } else {
+            self.requestConfirmedCall(peerId: peerId, isVideo: isVideo, completion: completion)
+        }
+    }
+
+    private func requestConfirmedCall(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void) {
         guard let callResult = self.sharedContext.callManager?.requestCall(context: self, peerId: peerId, isVideo: isVideo, endCurrentIfAny: false) else {
             return
         }

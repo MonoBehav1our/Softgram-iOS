@@ -19,10 +19,63 @@ import TopMessageReactions
 import TelegramNotices
 import PresentationDataUtils
 import ChatPresentationInterfaceState
+import ItemListUI
+
+private struct SoftgramEditHistoryEntry: ItemListNodeEntry {
+    let section: ItemListSectionId
+    let text: String
+    let isHeading: Bool
+
+    var stableId: Int32 {
+        return self.section * 2 + (self.isHeading ? 0 : 1)
+    }
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        return lhs.stableId < rhs.stableId
+    }
+
+    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
+        if self.isHeading {
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: self.text, sectionId: self.section)
+        }
+        return ItemListMultilineTextItem(presentationData: presentationData, text: self.text, enabledEntityTypes: [], sectionId: self.section, style: .blocks)
+    }
+}
 
 extension ChatControllerImpl {
+    private func openSoftgramEditHistory(message: EngineMessage, revisions: [SoftgramMessageRevision]) {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .medium
+        let versions: [(String, Int32)] = [(message.text, message.editedTime ?? message.timestamp)] + revisions.sorted { $0.timestamp > $1.timestamp }.map { ($0.text, $0.timestamp) }
+        var entries: [SoftgramEditHistoryEntry] = []
+        for (index, version) in versions.enumerated() {
+            let time = formatter.string(from: Date(timeIntervalSince1970: TimeInterval(version.1)))
+            let section = ItemListSectionId(index)
+            let heading = index == 0 ? "Current · \(time)" : time
+            entries.append(SoftgramEditHistoryEntry(section: section, text: heading, isHeading: true))
+            entries.append(SoftgramEditHistoryEntry(section: section, text: version.0.isEmpty ? "Empty text" : version.0, isHeading: false))
+        }
+        let state = self.updatedPresentationData.1
+        |> map { presentationData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+            let itemPresentationData = ItemListPresentationData(presentationData)
+            let controllerState = ItemListControllerState(
+                presentationData: itemPresentationData,
+                title: .text("Edit History"),
+                leftNavigationButton: nil,
+                rightNavigationButton: nil,
+                backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back)
+            )
+            let list = ItemListNodeState(presentationData: itemPresentationData, entries: entries, style: .blocks, animateChanges: false)
+            return (controllerState, (list, ()))
+        }
+        let controller = ItemListController(context: self.context, state: state)
+        controller.navigationPresentation = .modal
+        self.push(controller)
+    }
+
     func openMessageContextMenu(message: EngineMessage, selectAll: Bool, node: ASDisplayNode, frame: CGRect, anyRecognizer: UIGestureRecognizer?, location: CGPoint?) -> Void {
-        if self.presentationInterfaceState.interfaceState.selectionState != nil {
+        if message.id.namespace == Namespaces.Message.SoftgramArchived || self.presentationInterfaceState.interfaceState.selectionState != nil {
             return
         }
         let presentationData = self.presentationData
@@ -48,6 +101,19 @@ extension ChatControllerImpl {
             }
 
             let canBypassReactionRestrictions = canBypassRestrictions(chatPresentationInterfaceState: self.presentationInterfaceState)
+            let revisions: Signal<[SoftgramMessageRevision], NoError>
+            if message.id.namespace == Namespaces.Message.Cloud,
+               !self.presentationInterfaceState.copyProtectionEnabled,
+               !self.presentationInterfaceState.myCopyProtectionEnabled {
+                revisions = self.context.engine.messages.softgramMessageRevisions(id: message.id)
+                |> take(1)
+            } else {
+                revisions = .single([])
+            }
+            let tipsAndRevisions = combineLatest(
+                ApplicationSpecificNotice.getChatTextSelectionTips(accountManager: self.context.sharedContext.accountManager),
+                revisions
+            )
 
             let _ = combineLatest(queue: .mainQueue(),
                 self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId)),
@@ -55,8 +121,9 @@ extension ChatControllerImpl {
                 peerMessageAllowedReactions(context: self.context, message: topMessage, ignoreDefault: canBypassReactionRestrictions),
                 peerMessageSelectedReactions(context: self.context, message: EngineMessage(topMessage)),
                 topMessageReactions(context: self.context, message: topMessage, subPeerId: self.chatLocation.threadId.flatMap(EnginePeer.Id.init), ignoreDefault: canBypassReactionRestrictions),
-                ApplicationSpecificNotice.getChatTextSelectionTips(accountManager: self.context.sharedContext.accountManager)
-            ).startStandalone(next: { [weak self] peer, actions, allowedReactionsAndStars, selectedReactions, topReactions, chatTextSelectionTips in
+                tipsAndRevisions
+            ).startStandalone(next: { [weak self] peer, actions, allowedReactionsAndStars, selectedReactions, topReactions, tipsAndRevisions in
+                let (chatTextSelectionTips, revisions) = tipsAndRevisions
                 guard let self else {
                     return
                 }
@@ -66,9 +133,28 @@ extension ChatControllerImpl {
                 var actions = actions
                 switch actions.content {
                 case let .list(itemList):
+                    var itemList = itemList
+                    if !revisions.isEmpty {
+                        if !itemList.isEmpty {
+                            itemList.append(.separator)
+                        }
+                        itemList.append(.action(ContextMenuActionItem(text: "Edit History", icon: { theme in
+                            generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Time"), color: theme.contextMenu.primaryColor)
+                        }, action: { [weak self] controller, _ in
+                            let open: () -> Void = { [weak self] in
+                                self?.openSoftgramEditHistory(message: message, revisions: revisions)
+                            }
+                            if let controller {
+                                controller.dismiss(result: .default, completion: { open() })
+                            } else {
+                                open()
+                            }
+                        })))
+                    }
                     if itemList.isEmpty {
                         return
                     }
+                    actions.content = .list(itemList)
                 case .custom, .twoLists:
                     break
                 }

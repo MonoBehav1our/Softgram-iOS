@@ -33,15 +33,17 @@ public class ItemListSwitchItem: ListViewItem, ItemListItem {
     let displayLocked: Bool
     let disableLeadingInset: Bool
     let maximumNumberOfLines: Int
+    let textTrailingInset: CGFloat?
     let noCorners: Bool
     public let sectionId: ItemListSectionId
     let style: ItemListStyle
     let updated: (Bool) -> Void
     let activatedWhileDisabled: () -> Void
     let action: (() -> Void)?
+    let longPressAction: (() -> Void)?
     public let tag: ItemListItemTag?
     
-    public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, icon: UIImage? = nil, title: String, text: String? = nil, textColor: TextColor = .primary, titleBadgeComponent: AnyComponent<Empty>? = nil, value: Bool, type: ItemListSwitchItemNodeType = .regular, enableInteractiveChanges: Bool = true, enabled: Bool = true, displayLocked: Bool = false, disableLeadingInset: Bool = false, maximumNumberOfLines: Int = 1, noCorners: Bool = false, sectionId: ItemListSectionId, style: ItemListStyle, updated: @escaping (Bool) -> Void, activatedWhileDisabled: @escaping () -> Void = {}, action: (() -> Void)? = nil, tag: ItemListItemTag? = nil) {
+    public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, icon: UIImage? = nil, title: String, text: String? = nil, textColor: TextColor = .primary, titleBadgeComponent: AnyComponent<Empty>? = nil, value: Bool, type: ItemListSwitchItemNodeType = .regular, enableInteractiveChanges: Bool = true, enabled: Bool = true, displayLocked: Bool = false, disableLeadingInset: Bool = false, maximumNumberOfLines: Int = 1, textTrailingInset: CGFloat? = nil, noCorners: Bool = false, sectionId: ItemListSectionId, style: ItemListStyle, updated: @escaping (Bool) -> Void, activatedWhileDisabled: @escaping () -> Void = {}, action: (() -> Void)? = nil, longPressAction: (() -> Void)? = nil, tag: ItemListItemTag? = nil) {
         self.presentationData = presentationData
         self.systemStyle = systemStyle
         self.icon = icon
@@ -56,12 +58,14 @@ public class ItemListSwitchItem: ListViewItem, ItemListItem {
         self.displayLocked = displayLocked
         self.disableLeadingInset = disableLeadingInset
         self.maximumNumberOfLines = maximumNumberOfLines
+        self.textTrailingInset = textTrailingInset
         self.noCorners = noCorners
         self.sectionId = sectionId
         self.style = style
         self.updated = updated
         self.activatedWhileDisabled = activatedWhileDisabled
         self.action = action
+        self.longPressAction = longPressAction
         self.tag = tag
     }
     
@@ -165,6 +169,7 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
     private var lockedIconNode: ASImageNode?
     
     private let activateArea: AccessibilityAreaNode
+    private var longPressRecognizer: UILongPressGestureRecognizer?
     
     private var item: ItemListSwitchItem?
     
@@ -247,7 +252,13 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
         // The row's element (`activateArea`) carries the title, the on/off value and the toggle; the switch itself
         // would be a second, unlabelled element.
         self.switchNode.view.accessibilityElementsHidden = true
-        self.switchGestureNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(self.longPressGesture(_:)))
+        longPress.isEnabled = self.item?.longPressAction != nil
+        self.view.addGestureRecognizer(longPress)
+        self.longPressRecognizer = longPress
+        let tap = UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:)))
+        tap.require(toFail: longPress)
+        self.switchGestureNode.view.addGestureRecognizer(tap)
     }
     
     public func displayHighlight() {
@@ -348,7 +359,9 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
                 insets.bottom = 0.0
             }
             
-            let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.title, font: titleFont, textColor: item.presentationData.theme.list.itemPrimaryTextColor), backgroundColor: nil, maximumNumberOfLines: item.maximumNumberOfLines, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - params.rightInset - 64.0, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            let availableTextWidth = params.width - leftInset - params.rightInset
+            let titleWidth = max(0.0, availableTextWidth - (item.textTrailingInset ?? 64.0))
+            let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.title, font: titleFont, textColor: item.presentationData.theme.list.itemPrimaryTextColor), backgroundColor: nil, maximumNumberOfLines: item.maximumNumberOfLines, truncationType: .end, constrainedSize: CGSize(width: titleWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             
             contentSize.height = max(contentSize.height, titleLayout.size.height + topInset * 2.0)
             
@@ -362,7 +375,8 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
                 case .accent:
                     textColor = item.presentationData.theme.list.itemAccentColor
                 }
-                let (textLayout, textApply) = makeTextLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: text, font: textFont, textColor: textColor), backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - params.rightInset - 84.0, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+                let detailWidth = max(0.0, availableTextWidth - (item.textTrailingInset ?? 84.0))
+                let (textLayout, textApply) = makeTextLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: text, font: textFont, textColor: textColor), backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: detailWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                 contentSize.height += -1.0 + textLayout.size.height
                 textLayoutAndApply = (textLayout, textApply)
             }
@@ -404,6 +418,13 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
                         accessibilityTraits.insert(.notEnabled)
                     }
                     strongSelf.activateArea.accessibilityTraits = accessibilityTraits
+                    strongSelf.longPressRecognizer?.isEnabled = item.longPressAction != nil
+                    strongSelf.activateArea.view.accessibilityCustomActions = item.longPressAction.map { action in
+                        [UIAccessibilityCustomAction(name: item.displayLocked ? "Unlock value" : "Lock value", actionHandler: { _ in
+                            action()
+                            return true
+                        })]
+                    }
                     
                     if let icon = item.icon {
                         var iconTransition = transition
@@ -563,9 +584,9 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
                         if switchView.isOn != item.value {
                             switchView.setOn(item.value, animated: animated)
                         }
-                        switchView.isUserInteractionEnabled = item.enableInteractiveChanges
+                        switchView.isUserInteractionEnabled = item.enableInteractiveChanges && !item.displayLocked
                     }
-                    strongSelf.switchGestureNode.isHidden = item.enableInteractiveChanges && item.enabled
+                    strongSelf.switchGestureNode.isHidden = item.enableInteractiveChanges && item.enabled && !item.displayLocked
                     
                     if item.displayLocked {
                         var lockedIconTransition = transition
@@ -717,6 +738,12 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
         self.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.15, removeOnCompletion: false)
     }
     
+    @objc private func longPressGesture(_ recognizer: UILongPressGestureRecognizer) {
+        if recognizer.state == .began {
+            self.item?.longPressAction?()
+        }
+    }
+
     @objc private func switchValueChanged(_ switchView: UISwitch) {
         if let item = self.item {
             let value = switchView.isOn

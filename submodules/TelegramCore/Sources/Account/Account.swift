@@ -1385,7 +1385,24 @@ public class Account {
         
         self.mediaReferenceRevalidationContext = MediaReferenceRevalidationContext()
         
-        self.stateManager = AccountStateManager(accountPeerId: self.peerId, accountManager: accountManager, postbox: self.postbox, network: self.network, callSessionManager: self.callSessionManager, shouldKeepOnlinePresence: self.shouldKeepOnlinePresence.get(), applicationInForeground: self.applicationInForeground.get(), peerInputActivityManager: self.peerInputActivityManager, auxiliaryMethods: auxiliaryMethods, ignoresShortSentMessages: supplementary, useLeanSyncCore: useLeanSyncCore)
+        let visibleOnlinePresence = combineLatest(
+            queue: Queue(),
+            self.shouldKeepOnlinePresence.get(),
+            SoftgramSettings.ghostMode
+        )
+        |> map { shouldKeepOnlinePresence, ghostMode -> (online: Bool, forceOffline: Bool) in
+            let forceOffline = ghostMode.contains([.enabled, .automaticOffline])
+            let hideOnlineStatus = ghostMode.contains([.enabled, .onlineStatus])
+            return (shouldKeepOnlinePresence && !hideOnlineStatus && !forceOffline, shouldKeepOnlinePresence && forceOffline)
+        }
+        let accountPresenceManager = AccountPresenceManager(shouldKeepOnlinePresence: visibleOnlinePresence, network: network)
+        self.accountPresenceManager = accountPresenceManager
+        self.stateManager = AccountStateManager(accountPeerId: self.peerId, accountManager: accountManager, postbox: self.postbox, network: self.network, callSessionManager: self.callSessionManager, shouldKeepOnlinePresence: self.shouldKeepOnlinePresence.get(), applicationInForeground: self.applicationInForeground.get(), peerInputActivityManager: self.peerInputActivityManager, auxiliaryMethods: auxiliaryMethods, ignoresShortSentMessages: supplementary, useLeanSyncCore: useLeanSyncCore, refreshAutomaticOffline: { [weak accountPresenceManager] source in
+            accountPresenceManager?.refreshAutomaticOffline(source: source)
+        })
+        self.managedOperationsDisposable.add(self.stateManager.sentScheduledMessageIds.start(next: { [weak accountPresenceManager] _ in
+            accountPresenceManager?.refreshAutomaticOffline(source: .scheduledMessageSent)
+        }))
         
         self.viewTracker = AccountViewTracker(account: self)
         // The core path's follow-ups draw their sources as loading from the first commit on (M7b).
@@ -1409,11 +1426,10 @@ public class Account {
         
         self.contactSyncManager = ContactSyncManager(postbox: postbox, network: network, accountPeerId: peerId, stateManager: self.stateManager)
         self.localInputActivityManager = PeerInputActivityManager()
-        self.accountPresenceManager = AccountPresenceManager(shouldKeepOnlinePresence: self.shouldKeepOnlinePresence.get(), network: network)
         #if os(iOS)
         // iOS only for now: the Rust engine is the macOS default, and its online keepalive cadence
         // (pings every 1-2 s while the account is in front) has not been measured there.
-        network.isUserOnline.set(self.shouldKeepOnlinePresence.get())
+        network.isUserOnline.set(visibleOnlinePresence |> map { $0.online })
         #endif
         let _ = (postbox.transaction { transaction -> Void in
             transaction.updatePeerPresencesInternal(presences: [peerId: TelegramUserPresence(status: .present(until: Int32.max - 1), lastActivity: 0)], merge: { _, updated in return updated })
@@ -1571,7 +1587,20 @@ public class Account {
         self.managedOperationsDisposable.add(managedPendingWalletTransferMessages(postbox: self.postbox).start())
         self.managedOperationsDisposable.add(managedSynchronizeViewStoriesOperations(postbox: self.postbox, network: self.network, stateManager: self.stateManager, mainApp: !supplementary).start())
         self.managedOperationsDisposable.add(managedSynchronizePeerStoriesOperations(postbox: self.postbox, network: self.network, stateManager: self.stateManager, mainApp: !supplementary).start())
-        self.managedOperationsDisposable.add(managedLocalTypingActivities(activities: self.localInputActivityManager.allActivities(), postbox: self.stateManager.postbox, network: self.stateManager.network, accountPeerId: self.stateManager.accountPeerId).start())
+        let visibleInputActivities = combineLatest(
+            queue: Queue(),
+            self.localInputActivityManager.allActivities(),
+            SoftgramSettings.ghostModeHides(.typing)
+        )
+        |> map { activities, hideTyping in
+            guard hideTyping else {
+                return activities
+            }
+            return activities.mapValues { records in
+                records.filter { $0.1.activity != .typingText }
+            }
+        }
+        self.managedOperationsDisposable.add(managedLocalTypingActivities(activities: visibleInputActivities, postbox: self.stateManager.postbox, network: self.stateManager.network, accountPeerId: self.stateManager.accountPeerId).start())
         
         let extractedExpr1: [Signal<AccountRunningImportantTasks, NoError>] = [
             self.walletTransferTasksRunning.get() |> map { hasTasks in

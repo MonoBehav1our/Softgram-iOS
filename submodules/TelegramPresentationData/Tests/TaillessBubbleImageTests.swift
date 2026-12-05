@@ -20,4 +20,21 @@ final class TaillessBubbleImageTests: XCTestCase {
         // Merged corners stay as they are.
         XCTAssertNotEqual(self.bubble(neighbors: .bottom, tail: false), self.bubble(neighbors: .extracted, tail: true))
     }
+
+    func testHideTailsRebuildsCachedIncomingAndOutgoingBubbleGraphics() {
+        let theme = makeDefaultPresentationTheme(reference: .dayClassic, serviceBackgroundColor: nil)
+        let wallpaper = TelegramWallpaper.color(0xffffff)
+        var corners = PresentationChatBubbleCorners(mainRadius: 16.0, auxiliaryRadius: 8.0, mergeBubbleCorners: true)
+        let original = PresentationResourcesChat.principalGraphics(theme: theme, wallpaper: wallpaper, bubbleCorners: corners)
+
+        corners.hideTails = true
+        let tailless = PresentationResourcesChat.principalGraphics(theme: theme, wallpaper: wallpaper, bubbleCorners: corners)
+
+        XCTAssertNotEqual(original.chatMessageBackgroundIncomingMaskImage.pngData(), tailless.chatMessageBackgroundIncomingMaskImage.pngData())
+        XCTAssertNotEqual(original.chatMessageBackgroundOutgoingMaskImage.pngData(), tailless.chatMessageBackgroundOutgoingMaskImage.pngData())
+        XCTAssertNotEqual(original.chatMessageBackgroundIncomingMergedBottomMaskImage.pngData(), tailless.chatMessageBackgroundIncomingMergedBottomMaskImage.pngData())
+        XCTAssertNotEqual(original.chatMessageBackgroundOutgoingMergedBottomMaskImage.pngData(), tailless.chatMessageBackgroundOutgoingMergedBottomMaskImage.pngData())
+        XCTAssertEqual(original.chatMessageBackgroundIncomingMergedBothMaskImage.pngData(), tailless.chatMessageBackgroundIncomingMergedBothMaskImage.pngData())
+        XCTAssertEqual(original.chatMessageBackgroundOutgoingMergedBothMaskImage.pngData(), tailless.chatMessageBackgroundOutgoingMergedBothMaskImage.pngData())
+    }
 }

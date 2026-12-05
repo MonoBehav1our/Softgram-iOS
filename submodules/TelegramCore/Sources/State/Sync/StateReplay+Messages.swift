@@ -64,6 +64,9 @@ extension ReplayContext {
         // dialog's top (`.UpperHistoryBlock`) or a `.Random` copy may be older than an edit recorded meanwhile.
         if location == .InOrder {
             for message in messages where message.attributes.contains(where: { $0 is EditedMessageAttribute }) {
+                if case let .Id(id) = message.id, let previous = transaction.getMessage(id) {
+                    softgramArchivePreviousVersion(transaction: transaction, previous: previous, replacement: message)
+                }
                 transaction.recordMessageEdit(message)
             }
         }
@@ -294,16 +297,21 @@ extension ReplayContext {
     
     func applyAddScheduledMessages(_ messages: [StoreMessage]) {
         for message in messages {
-            if case let .Id(id) = message.id, let _ = transaction.getMessage(id) {
+            if case let .Id(id) = message.id, let currentMessage = transaction.getMessage(id) {
                 transaction.updateMessage(id) { _ -> PostboxUpdateMessage in
+                    // An explicit reschedule to a different date supersedes the automatic preview.
+                    if let ghostSchedule = currentMessage.ghostModeScheduleAttribute, ghostSchedule.scheduleTime == message.timestamp {
+                        let attributes = message.attributes.filter { !($0 is OutgoingScheduleInfoMessageAttribute) }
+                        return .update(message.withUpdatedAttributes(attributes + [ghostSchedule]))
+                    }
                     return .update(message)
                 }
             } else {
-                let _ = transaction.addMessages(messages, location: .Random)
+                let _ = transaction.addMessages([message], location: .Random)
             }
         }
     }
-    
+
     func applyAddQuickReplyMessages(_ messages: [StoreMessage]) {
         for message in messages {
             if case let .Id(id) = message.id, let _ = transaction.getMessage(id) {
@@ -326,7 +334,10 @@ extension ReplayContext {
     
     func applyDeleteMessagesWithGlobalIds(_ ids: [Int32]) {
         // An id that names no stored message names no chat: the counters that could count it are forgotten.
-        let attributed = transaction.messageIdsForGlobalIds(ids).count
+        softgramRestoreNotifiedMessages(transaction: transaction, globalIds: ids)
+        let messageIds = transaction.messageIdsForGlobalIds(ids)
+        softgramArchiveReceivedDeletions(transaction: transaction, ids: messageIds)
+        let attributed = messageIds.count
         var resourceIds: [MediaResourceId] = []
         transaction.deleteMessagesWithGlobalIds(ids, forEachMedia: { media in
             addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
@@ -341,6 +352,8 @@ extension ReplayContext {
     }
     
     func applyDeleteMessages(_ ids: [MessageId]) {
+        softgramRestoreNotifiedMessages(transaction: transaction, ids: ids)
+        softgramArchiveReceivedDeletions(transaction: transaction, ids: ids)
         _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, manualAddMessageThreadStatsDifference: { id, add, remove in
             self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
         })
@@ -363,6 +376,7 @@ extension ReplayContext {
     func applyEditMessage(_ id: MessageId, _ message: StoreMessage) {
         var generatedEvent: (reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)?
         transaction.updateMessage(id, update: { previousMessage in
+            softgramArchivePreviousVersion(transaction: transaction, previous: previousMessage, replacement: message, allowsSameEditTimestamp: true)
             let peers: [PeerId:Peer] = previousMessage.peers.reduce([:], { current, value in
                 var current = current
                 current[value.0] = value.1

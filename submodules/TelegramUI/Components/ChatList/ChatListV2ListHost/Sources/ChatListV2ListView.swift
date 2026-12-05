@@ -203,14 +203,14 @@ public final class ChatListV2ListView: UIView {
     /// otherwise CoreList anchors as usual. `scrollToOffset` instead scrolls in the same pass (a new window at the top,
     /// arriving with the scroll to it), travelling in `direction` when no row survives.
     public func update(size: CGSize, insets: UIEdgeInsets, items: [CoreListItem], transition: CoreListTransition, scrollToOffset: CGFloat? = nil, direction: CoreListScrollTarget.Direction? = nil) {
-        let pin = items.isEmpty ? nil : chatListV2RestPin(offset: self.settledOffset, isMoving: self.isMoving)
+        let pin = items.isEmpty ? nil : chatListV2RestPin(offset: self.settledOffset, isMoving: self.isMoving, searchScrollHeight: self.searchScrollHeight)
         self.coreList.frame = CGRect(origin: CGPoint(), size: size)
         self.topFillMirror.frame = self.coreList.frame
         // A list shorter than the screen still scrolls far enough to fold the search field, and no further: its rows
         // never go under the header (`ChatListNode.keepMinimalScrollHeightWithTopInset` made the content the viewport's
         // height, so such a list scrolled by both insets). The resting insets: the stories pull adds nothing. Handed to
         // the pass, which reads it with the size and insets it applies.
-        let minimumContentHeight = self.keepsMinimalScrollHeight ? max(0.0, size.height - insets.top - insets.bottom + ChatListV2HeaderMetrics.searchFold) : 0.0
+        let minimumContentHeight = self.keepsMinimalScrollHeight ? max(0.0, size.height - insets.top - insets.bottom + self.searchScrollHeight) : 0.0
         self.items = items
         self.insets = insets
         let target: CoreListScrollTarget?
@@ -234,6 +234,7 @@ public final class ChatListV2ListView: UIView {
     /// list's does not
     /// (`ChatListContainerItemNode`: `keepMinimalScrollHeightWithTopInset = nil`). Set before the first update.
     public var keepsMinimalScrollHeight: Bool = true
+    public var searchScrollHeight: CGFloat = ChatListV2HeaderMetrics.searchFold
 
     /// The stories pull's inset: the content keeps its place on screen (the user's own drag changed it).
     public func setStoriesInset(_ inset: CGFloat) {

@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import Display
 import ComponentFlow
+import GlassBackgroundComponent
 import SideColumnLayout
 
 /// One content of the bar (the primary, or the secondary sliding in over it): back, buttons and title. Its
@@ -12,6 +13,16 @@ final class NavigationBarContentView: UIView {
     var borrowsNodes = false
 
     let leftButtonsContainer: UIView
+    let additionalLeftButtonContainer = UIView()
+    var additionalLeftButtonBackground: GlassContextExtractableContainer?
+    private(set) var additionalLeftButtonWidth: CGFloat = 0.0
+    private(set) var additionalLeftButtonTint: NavigationBarComponent.Button.Tint = .generic
+    var additionalLeftButtonOffset: CGFloat {
+        return self.leftButtonsWidth > 0.0 ? max(44.0, self.leftButtonsWidth) + navigationBarInterSectionSpacing : 0.0
+    }
+    var leadingButtonsExtent: CGFloat {
+        return self.additionalLeftButtonWidth > 0.0 ? self.additionalLeftButtonOffset + self.additionalLeftButtonWidth : self.leftButtonsWidth
+    }
     private(set) var leftButtonViews: [AnyHashable: ComponentView<NavigationButtonEnvironment>] = [:]
     private(set) var rightButtonViews: [AnyHashable: ComponentView<NavigationButtonEnvironment>] = [:]
     /// The row's right pills (`NavigationBarButtonPlacement.rowRightSections`), outermost first: each one's items, in a
@@ -71,6 +82,12 @@ final class NavigationBarContentView: UIView {
     private func isInRow(_ view: UIView) -> Bool {
         if view.superview === self.leftButtonsContainer {
             return true
+        }
+        if view.superview === self.additionalLeftButtonContainer {
+            guard let background = self.additionalLeftButtonBackground else {
+                return false
+            }
+            return background.superview != nil && background.isUserInteractionEnabled && background.alpha >= 0.01
         }
         return self.rightPillContainers.contains(where: { $0 === view.superview })
     }
@@ -334,13 +351,24 @@ final class NavigationBarContentView: UIView {
         }
 
         var validLeftButtons = Set<AnyHashable>()
-        if let leftButton = placement.rowLeftButton {
+        let leadingButtons = [placement.rowLeftButton, content.joinedLeadingButton].compactMap { $0 }
+        for leftButton in leadingButtons {
             validLeftButtons.insert(leftButton.id)
             let originX = nextLeftButtonX
             let buttonSize = self.updateButtonView(leftButton, isLeft: true, container: self.leftButtonsContainer, theme: theme, rowWidth: size.width, availableHeight: size.height, transition: itemsTransition, alphaTransition: alphaTransition, frame: { buttonSize in
                 return CGRect(origin: CGPoint(x: originX, y: floor((size.height - buttonSize.height) / 2.0)), size: buttonSize)
             })
             nextLeftButtonX += buttonSize.width
+        }
+        if let button = content.separateLeadingButton {
+            validLeftButtons.insert(button.id)
+            let buttonSize = self.updateButtonView(button, isLeft: true, container: self.additionalLeftButtonContainer, theme: theme, rowWidth: size.width, availableHeight: size.height, transition: itemsTransition, alphaTransition: alphaTransition, frame: { buttonSize in
+                return CGRect(origin: CGPoint(x: 0.0, y: floor((size.height - buttonSize.height) / 2.0)), size: buttonSize)
+            })
+            self.additionalLeftButtonWidth = buttonSize.width
+            self.additionalLeftButtonTint = navigationBarCapsuleTint([button])
+        } else {
+            self.additionalLeftButtonWidth = 0.0
         }
 
         var validRightButtons = Set<AnyHashable>()
@@ -476,9 +504,9 @@ final class NavigationBarContentView: UIView {
         // The old glass bar tinted the left capsule from its left button only; a back button (alone or with a left
         // button) keeps the panel glass.
         let backInRow = displayBackButton && columnLayout?.backFrame == nil
-        self.leftCapsuleTint = backInRow ? .generic : navigationBarCapsuleTint(placement.rowLeftButton.map { [$0] } ?? [])
+        self.leftCapsuleTint = backInRow ? .generic : navigationBarCapsuleTint(leadingButtons)
 
-        self.rowActionWidths = navigationBarRowActionWidths(leading: nextLeftButtonX, trailing: navigationBarRightButtonsExtent(navigationBarRightPillMetrics(widths: rightPillWidths)), placesLeadingButtonsOnRight: placesLeadingButtonsOnRight)
+        self.rowActionWidths = navigationBarRowActionWidths(leading: self.leadingButtonsExtent, trailing: navigationBarRightButtonsExtent(navigationBarRightPillMetrics(widths: rightPillWidths)), placesLeadingButtonsOnRight: placesLeadingButtonsOnRight)
         let leftExtent = leftInset + self.rowActionWidths.left
         let rightExtent = rightInset + self.rowActionWidths.right
         let remainingWidth: CGFloat

@@ -70,53 +70,23 @@ public enum ChatListV2PagerDirections: Equatable {
     /// Only with the finger moving right (`[.rightCenter]`): towards the previous folder; for the tab bar's swipe,
     /// towards the previous tab.
     case towardsPrevious
-    /// Only rightwards from the left edge, the story camera (`[.rightEdge]`).
-    case rightFromLeftEdge
 }
 
-/// The pager's directions at touch-down (CLCN:559-589): none unless there is more than one folder or story posting is
-/// available outside a call; root only; none while the list is pulled past the strip, or in edit mode; while the list
-/// moves, only towards the next folder from the first, and none with one folder; one folder swipes only from the left
-/// edge.
-///
-/// Where the list is a tab and the tab bar takes swipes (`leavesOutwardSwipesToTabs`), the swipe away from the other
-/// folders at the first and the last folder (`lastFolderSelected`) is the tab bar's swipe between tabs
-/// (`chatListV2TabSwipeDirections`), and so is every swipe with one folder: the story camera's swipe gives way to it
-/// (`chatListV2PagerOpensStoryCamera` needs a rightward direction, which the first folder no longer has). On the last
-/// folder a free account may switch to, with locked ones after it, the swipe on stays the pager's: it shows the folders
-/// limit (that folder is not the order's last).
-public func chatListV2PagerDirections(folderCount: Int, storyPostingAvailable: Bool, hasActiveCall: Bool, isRoot: Bool, offset: ChatListV2ScrollOffset, storiesInset: CGFloat, isListMoving: Bool, firstFolderSelected: Bool, isEditing: Bool, lastFolderSelected: Bool = false, leavesOutwardSwipesToTabs: Bool = false) -> ChatListV2PagerDirections {
-    if leavesOutwardSwipesToTabs {
-        if isEditing || !isRoot || folderCount <= 1 {
-            return .none
-        }
-        if case let .known(value) = offset, value < -storiesInset {
-            return .none
-        }
-        if firstFolderSelected {
-            return .towardsNext
-        } else if lastFolderSelected {
-            return .towardsPrevious
-        }
-        return .both
-    }
-    if isEditing || !isRoot {
-        return .none
-    }
-    if !(folderCount > 1 || (storyPostingAvailable && !hasActiveCall)) {
+/// The root list pages only when there are multiple folders and the list is within its normal scroll range.
+public func chatListV2PagerDirections(folderCount: Int, isRoot: Bool, offset: ChatListV2ScrollOffset, storiesInset: CGFloat, isListMoving: Bool, firstFolderSelected: Bool, isEditing: Bool, lastFolderSelected: Bool = false, leavesOutwardSwipesToTabs: Bool = false) -> ChatListV2PagerDirections {
+    guard !isEditing, isRoot, folderCount > 1 else {
         return .none
     }
     if case let .known(value) = offset, value < -storiesInset {
         return .none
     }
-    if isListMoving {
-        if folderCount <= 1 {
-            return .none
-        } else if firstFolderSelected {
-            return .towardsNext
-        }
+    if firstFolderSelected && (isListMoving || leavesOutwardSwipesToTabs) {
+        return .towardsNext
     }
-    return folderCount > 1 ? .both : .rightFromLeftEdge
+    if lastFolderSelected && leavesOutwardSwipesToTabs {
+        return .towardsPrevious
+    }
+    return .both
 }
 
 /// What the pager leaves to the tab bar's swipe between tabs (`ViewController.tabBarSwipeAllowedDirections`) where the
@@ -147,22 +117,12 @@ public func chatListV2PagerRubberBand(_ offset: CGFloat) -> CGFloat {
     return (1.0 - (1.0 / ((offset * coefficient / range) + 1.0))) * range
 }
 
-/// Whether the pager's drag can open the story camera (CLCN:620-624): a compact screen on its first folder, a swipe that
-/// may go right, story posting available, no call.
-public func chatListV2PagerOpensStoryCamera(isCompact: Bool, firstFolderSelected: Bool, allowsRightward: Bool, storyPostingAvailable: Bool, hasActiveCall: Bool) -> Bool {
-    return isCompact && firstFolderSelected && allowsRightward && storyPostingAvailable && !hasActiveCall
-}
-
-/// The pager's fraction for a drag (positive: the finger moved right, towards the previous folder). With the story
-/// camera (`chatListV2PagerOpensStoryCamera`) a rightward drag on the first folder is the camera's: the pages stay.
-public func chatListV2PagerFraction(translation: CGFloat, width: CGFloat, selectedIndex: Int, maxIndex: Int, storyCamera: Bool = false) -> CGFloat {
+/// The pager's fraction for a drag (positive: the finger moved right, towards the previous folder).
+public func chatListV2PagerFraction(translation: CGFloat, width: CGFloat, selectedIndex: Int, maxIndex: Int) -> CGFloat {
     guard width > 0.0 else {
         return 0.0
     }
     if selectedIndex <= 0 && translation > 0.0 {
-        if storyCamera {
-            return 0.0
-        }
         return chatListV2PagerRubberBand(translation) / width
     }
     if selectedIndex >= maxIndex && translation < 0.0 {
@@ -197,19 +157,19 @@ public func chatListV2PagerReleaseIndex(translation: CGFloat, velocity: CGFloat,
 /// The offset a page that is not current goes to so that switching to it leaves the header as it is (CLCN:825-842,
 /// `ChatListNavigationOffset`), or nil to leave it: with the header unfolded, the header's own offset (loading the
 /// page's top when it is scrolled past it); with the header folded, the fold for a page inside it.
-public func chatListV2MatchedOffset(current: ChatListV2ScrollOffset, other: ChatListV2ScrollOffset) -> CGFloat? {
+public func chatListV2MatchedOffset(current: ChatListV2ScrollOffset, other: ChatListV2ScrollOffset, searchScrollHeight: CGFloat = ChatListV2HeaderMetrics.searchFold) -> CGFloat? {
     if case .none = other {
         return nil
     }
-    let header = chatListV2HeaderInput(current)
-    if header < ChatListV2HeaderMetrics.searchFold {
+    let header = chatListV2HeaderInput(current, searchScrollHeight: searchScrollHeight)
+    if header < searchScrollHeight {
         if case let .known(value) = other, abs(value - header) < 0.5 {
             return nil
         }
         return header
     }
-    if case let .known(value) = other, value < ChatListV2HeaderMetrics.searchFold {
-        return ChatListV2HeaderMetrics.searchFold
+    if case let .known(value) = other, value < searchScrollHeight {
+        return searchScrollHeight
     }
     return nil
 }

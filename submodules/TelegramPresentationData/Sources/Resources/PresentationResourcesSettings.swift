@@ -6,6 +6,10 @@ import AppBundle
 private let gradientImage = UIImage(bundleImageName: "Item List/Icons/Gradient")
 private let backdropImage = UIImage(bundleImageName: "Item List/Icons/Backdrop")
 public func renderSettingsIcon(name: String, scaleFactor: CGFloat = 1.0, backgroundColors: [UIColor]? = nil) -> UIImage? {
+    return renderSettingsIcon(image: UIImage(bundleImageName: name), scaleFactor: scaleFactor, backgroundColors: backgroundColors)
+}
+
+private func renderSettingsIcon(image: UIImage?, scaleFactor: CGFloat = 1.0, backgroundColors: [UIColor]? = nil) -> UIImage? {
     return generateImage(CGSize(width: 30.0, height: 30.0), contextGenerator: { size, context in
         let bounds = CGRect(origin: CGPoint(), size: size)
         context.clear(bounds)
@@ -31,7 +35,7 @@ public func renderSettingsIcon(name: String, scaleFactor: CGFloat = 1.0, backgro
                         
             context.setBlendMode(.normal)
             
-            if let image = UIImage(bundleImageName: name), let maskImage = image.cgImage {
+            if let image, let maskImage = image.cgImage {
                 let imageSize = CGSize(width: image.size.width * scaleFactor, height: image.size.height * scaleFactor)
                 let imageRect = CGRect(origin: CGPoint(x: (bounds.width - imageSize.width) * 0.5, y: (bounds.height - imageSize.height) * 0.5), size: imageSize)
                 
@@ -55,7 +59,7 @@ public func renderSettingsIcon(name: String, scaleFactor: CGFloat = 1.0, backgro
             context.fill(CGRect(origin: .zero, size: size))
             context.restoreGState()
         } else {
-            if let image = UIImage(bundleImageName: name), let cgImage = image.cgImage {
+            if let image, let cgImage = image.cgImage {
                 let imageSize: CGSize
                 if scaleFactor == 1.0 {
                     imageSize = size
@@ -115,6 +119,43 @@ let colorOrange = UIColor(rgb: 0xFF9F0A)
 let colorPurple = UIColor(rgb: 0xAF52DE)
 let colorGray = UIColor(rgb: 0x8E8E93)
 let colorViolet = UIColor(rgb: 0x5E5CE6)
+
+public enum SoftgramSettingsIcons {
+    public static let hideAds = PresentationResourcesSettings.block
+    public static let hideAllChats = PresentationResourcesSettings.chatFolders
+    public static let messageSeconds = PresentationResourcesSettings.clock
+    public static let chatSwipe = symbol("hand.draw", color: colorOrange)
+    public static let profileId = symbol("number", color: colorViolet)
+    public static let dataCenter = symbol("server.rack", color: colorGreen)
+    public static let registrationDate = symbol("calendar.badge.clock", color: colorBlue)
+    public static let chatCreationDate = symbol("calendar", color: colorRed)
+    public static let doubleTapEdit = symbol("pencil", color: colorBlue)
+    public static let callConfirmation = PresentationResourcesSettings.recentCalls
+    public static let rearCamera = symbol("camera", color: colorOrange)
+    public static let ghostMode = symbol("eyeglasses", color: colorViolet)
+    public static let readReceipts = PresentationResourcesSettings.email
+    public static let storyViews = symbol("eye.slash", color: colorPurple)
+    public static let onlineStatus = symbol("person.crop.circle", color: colorGray)
+    public static let typingIndicator = symbol("ellipsis.bubble", color: colorBlue)
+    public static let automaticOffline = symbol("moon", color: colorViolet)
+    public static let readOnActions = symbol("checkmark.message", color: colorGreen)
+    public static let delayedSend = PresentationResourcesSettings.timer
+    public static let promptBeforeStories = symbol("questionmark.bubble", color: colorBlue)
+
+    private static func symbol(_ name: String, color: UIColor) -> UIImage? {
+        let config = UIImage.SymbolConfiguration(pointSize: 16.0, weight: .semibold)
+        guard let symbol = UIImage(systemName: name, withConfiguration: config) else {
+            return nil
+        }
+        let scale = min(1.0, 19.0 / max(symbol.size.width, symbol.size.height))
+        let size = CGSize(width: symbol.size.width * scale, height: symbol.size.height * scale)
+        // SF Symbols need a bitmap backing before the settings renderer can use them as a mask.
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            symbol.withTintColor(.white, renderingMode: .alwaysOriginal).draw(in: CGRect(origin: .zero, size: size))
+        }
+        return renderSettingsIcon(image: image, backgroundColors: [color])
+    }
+}
 
 public struct PresentationResourcesSettings {
     public static let proxy = renderSettingsIcon(name: "Item List/Icons/Proxy", backgroundColors: [colorGreen])

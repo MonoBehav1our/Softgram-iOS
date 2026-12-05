@@ -984,6 +984,12 @@ adds `.gapWait` at `.last`, and `(.applyThenPoll, _)`, `(.discard, _)`, `(_, not
 
 ### The replay
 
+Softgram records received cloud-message text and captions in a local per-account archive. Replay writes the
+snapshot before the original server deletion or edit. Confirmed history deletions, validated edits and newly
+fetched edit dates use the same archive helpers. These records are outside the message history table, so they
+do not count toward read state, holes or sync. The archive excludes restricted content, protected chats,
+self-destructing messages and view-once messages, and it stores no media resources.
+
 `FinalStateReplayer` (no reference to the manager or the network) is the only caller of `replayFinalState`; it logs
 "replayFinalState took ...s" above 1 s and records the deleted ids in `messagesRemovedContext`. `Impl.replayer` builds a
 new value per read. `applyReplay` has six call sites

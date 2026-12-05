@@ -354,6 +354,9 @@ private func pushPeerReadState(network: Network, postbox: Postbox, stateManager:
                     var pushSignal: Signal<Void, NoError> = readStateRequestRetryingTransientErrors(network.request(Api.functions.messages.readHistory(peer: inputPeer, maxId: maxIncomingReadId)), describe: { "\(peerId): messages.readHistory(\(maxIncomingReadId))" })
                     |> mapToSignal { result -> Signal<Void, NoError> in
                         if let result = result {
+                            if peerId.namespace == Namespaces.Peer.CloudUser {
+                                stateManager.refreshAutomaticOffline(.readHistory)
+                            }
                             switch result {
                                 case let .affectedMessages(affectedMessagesData):
                                     let (pts, ptsCount) = (affectedMessagesData.pts, affectedMessagesData.ptsCount)

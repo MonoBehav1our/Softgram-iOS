@@ -270,55 +270,64 @@ final class ProfileMemberHandler: ProfileActionHandler {
             guard let environment else {
                 return
             }
-            var transitionIn: StoryContainerScreen.TransitionIn?
-            if let sourceView {
-                transitionIn = StoryContainerScreen.TransitionIn(
-                    sourceView: sourceView,
-                    sourceRect: sourceView.bounds,
-                    sourceCornerRadius: sourceView.bounds.width * 0.5,
-                    sourceIsAvatar: false
-                )
-                sourceView.isHidden = true
+            guard let storyPresenter = environment.controller else {
+                return
             }
-            let storyContainerScreen = StoryContainerScreen(
-                context: context,
-                content: storyContent,
-                transitionIn: transitionIn,
-                transitionOut: { _, _ in
-                    guard let sourceView else {
-                        return nil
-                    }
-                    let destinationView = sourceView
-                    return StoryContainerScreen.TransitionOut(
-                        destinationView: destinationView,
-                        transitionView: StoryContainerScreen.TransitionView(
-                            makeView: { [weak destinationView] in
-                                let parentView = UIView()
-                                if let copyView = destinationView?.snapshotContentTree(unhide: true) {
-                                    parentView.addSubview(copyView)
-                                }
-                                return parentView
-                            },
-                            updateView: { copyView, state, transition in
-                                guard let view = copyView.subviews.first else {
-                                    return
-                                }
-                                let size = state.sourceSize.interpolate(to: state.destinationSize, amount: state.progress)
-                                transition.setPosition(view: view, position: CGPoint(x: size.width * 0.5, y: size.height * 0.5))
-                                transition.setScale(view: view, scale: size.width / state.destinationSize.width)
-                            },
-                            insertCloneTransitionView: nil
-                        ),
-                        destinationRect: destinationView.bounds,
-                        destinationCornerRadius: destinationView.bounds.width * 0.5,
-                        destinationIsAvatar: false,
-                        completed: { [weak sourceView] in
-                            sourceView?.isHidden = false
-                        }
-                    )
+            StoryContainerScreen.confirmGhostModeBeforeOpening(context: context, peerId: memberId, parentController: storyPresenter) { [weak environment, weak sourceView] in
+                guard let environment else {
+                    return nil
                 }
-            )
-            environment.push(storyContainerScreen)
+                var transitionIn: StoryContainerScreen.TransitionIn?
+                if let sourceView {
+                    transitionIn = StoryContainerScreen.TransitionIn(
+                        sourceView: sourceView,
+                        sourceRect: sourceView.bounds,
+                        sourceCornerRadius: sourceView.bounds.width * 0.5,
+                        sourceIsAvatar: false
+                    )
+                    sourceView.isHidden = true
+                }
+                let storyContainerScreen = StoryContainerScreen(
+                    context: context,
+                    content: storyContent,
+                    transitionIn: transitionIn,
+                    transitionOut: { [weak sourceView] _, _ in
+                        guard let sourceView else {
+                            return nil
+                        }
+                        let destinationView = sourceView
+                        return StoryContainerScreen.TransitionOut(
+                            destinationView: destinationView,
+                            transitionView: StoryContainerScreen.TransitionView(
+                                makeView: { [weak destinationView] in
+                                    let parentView = UIView()
+                                    if let copyView = destinationView?.snapshotContentTree(unhide: true) {
+                                        parentView.addSubview(copyView)
+                                    }
+                                    return parentView
+                                },
+                                updateView: { copyView, state, transition in
+                                    guard let view = copyView.subviews.first else {
+                                        return
+                                    }
+                                    let size = state.sourceSize.interpolate(to: state.destinationSize, amount: state.progress)
+                                    transition.setPosition(view: view, position: CGPoint(x: size.width * 0.5, y: size.height * 0.5))
+                                    transition.setScale(view: view, scale: size.width / state.destinationSize.width)
+                                },
+                                insertCloneTransitionView: nil
+                            ),
+                            destinationRect: destinationView.bounds,
+                            destinationCornerRadius: destinationView.bounds.width * 0.5,
+                            destinationIsAvatar: false,
+                            completed: { [weak sourceView] in
+                                sourceView?.isHidden = false
+                            }
+                        )
+                    }
+                )
+                environment.push(storyContainerScreen)
+                return storyContainerScreen
+            }
         })
     }
 }

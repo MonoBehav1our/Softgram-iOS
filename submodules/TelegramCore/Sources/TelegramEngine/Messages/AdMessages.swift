@@ -135,7 +135,7 @@ private class AdMessagesHistoryContextImpl {
     }
 
     private var isActivated: Bool
-    private var adsEnabled = false
+    private var adsAllowed = false
     private let disposable = MetaDisposable()
     private let adsPreferenceDisposable = MetaDisposable()
     
@@ -147,17 +147,17 @@ private class AdMessagesHistoryContextImpl {
         self.isActivated = !activateManually
 
         self.state.set(.single(State(interPostInterval: nil, messages: [])))
-        self.adsPreferenceDisposable.set((SoftgramSettings.systemAdsEnabled
-        |> deliverOn(queue)).start(next: { [weak self] enabled in
-            self?.updateAdsEnabled(enabled)
+        self.adsPreferenceDisposable.set((SoftgramSettings.hideAllAds
+        |> deliverOn(queue)).start(next: { [weak self] hideAds in
+            self?.updateAdsEnabled(!hideAds)
         }))
     }
 
     private func updateAdsEnabled(_ enabled: Bool) {
-        guard self.adsEnabled != enabled else {
+        guard self.adsAllowed != enabled else {
             return
         }
-        self.adsEnabled = enabled
+        self.adsAllowed = enabled
         guard enabled else {
             self.disposable.set(nil)
             let empty = State(interPostInterval: nil, messages: [])
@@ -199,7 +199,7 @@ private class AdMessagesHistoryContextImpl {
             return
         }
         self.isActivated = true
-        if self.adsEnabled {
+        if self.adsAllowed {
             self.requestAds()
         }
     }
@@ -257,7 +257,7 @@ private class AdMessagesHistoryContextImpl {
         
         self.disposable.set((signal
         |> deliverOn(self.queue)).start(next: { [weak self] interPostInterval, startDelay, betweenDelay, messages in
-            guard let strongSelf = self, strongSelf.adsEnabled else {
+            guard let strongSelf = self, strongSelf.adsAllowed else {
                 return
             }
             strongSelf.stateValue = State(interPostInterval: interPostInterval, startDelay: startDelay, betweenDelay: betweenDelay, messages: messages)
@@ -265,7 +265,7 @@ private class AdMessagesHistoryContextImpl {
     }
 
     func markAsSeen(opaqueId: Data) {
-        guard self.adsEnabled else {
+        guard self.adsAllowed else {
             return
         }
         let signal: Signal<Never, NoError> = self.account.network.request(Api.functions.messages.viewSponsoredMessage(randomId: Buffer(data: opaqueId)))
@@ -277,7 +277,7 @@ private class AdMessagesHistoryContextImpl {
     }
     
     func markAction(opaqueId: Data, media: Bool, fullscreen: Bool) {
-        guard self.adsEnabled else {
+        guard self.adsAllowed else {
             return
         }
         _internal_markAdAction(account: self.account, opaqueId: opaqueId, media: media, fullscreen: fullscreen)

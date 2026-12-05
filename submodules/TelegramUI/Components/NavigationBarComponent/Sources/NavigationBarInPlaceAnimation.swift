@@ -4,9 +4,10 @@ import Display
 import ComponentFlow
 import GlassBackgroundComponent
 
-/// A glass container of the bar's row: the left capsule, or a right pill by index from the edge (0: the outermost).
+/// A glass container of the bar's row: a leading capsule, or a right pill by index from the edge (0: the outermost).
 enum NavigationBarCapsuleSlot: Hashable {
     case left
+    case additionalLeft
     case right(Int)
 }
 
@@ -283,16 +284,20 @@ extension NavigationBarComponent.View {
         switch slot {
         case .left:
             return self.leftButtonsBackgroundContainer
+        case .additionalLeft:
+            return self.primaryContentView?.additionalLeftButtonBackground
         case let .right(index):
             return self.rightPillBackgroundContainer(at: index)
         }
     }
 
     /// The bar's items view `slot`'s glass holds.
-    func inPlaceItemsView(_ slot: NavigationBarCapsuleSlot) -> UIView {
+    func inPlaceItemsView(_ slot: NavigationBarCapsuleSlot) -> UIView? {
         switch slot {
         case .left:
             return self.leftButtonsContainer
+        case .additionalLeft:
+            return self.primaryContentView?.additionalLeftButtonContainer
         case let .right(index):
             return self.rightPill(at: index).itemsContainer
         }
@@ -335,6 +340,8 @@ extension NavigationBarComponent.View {
         switch slot {
         case .left:
             source = contentView.leftButtonsContainer
+        case .additionalLeft:
+            source = contentView.additionalLeftButtonContainer
         case let .right(index):
             source = contentView.rightPillContainer(at: index)
         }
@@ -383,7 +390,9 @@ extension NavigationBarComponent.View {
     /// A capsule whose items changed (or that the change creates) animates to `frame`: an existing one morphs and
     /// pulses with its old items dematerializing, a new one materializes; the new items materialize either way.
     func startInPlaceChange(container: GlassContextExtractableContainer, slot: NavigationBarCapsuleSlot, isNew: Bool, frame: CGRect, tintColor: GlassBackgroundView.TintColor, isDark: Bool, leaving: NavigationBarInPlaceCapsule.Items?) {
-        let itemsView = self.inPlaceItemsView(slot)
+        guard let itemsView = self.inPlaceItemsView(slot) else {
+            return
+        }
         let motion = self.inPlaceMotion
         let capsule: NavigationBarInPlaceCapsule
         if let current = self.inPlaceCapsule(for: container) {
@@ -476,8 +485,7 @@ extension NavigationBarComponent.View {
             Self.resetInPlaceItems(items.view, size: items.frame.size)
         }
         if let leaving {
-            let itemsView = self.inPlaceItemsView(slot)
-            if itemsView.superview === container.contentView {
+            if let itemsView = self.inPlaceItemsView(slot), itemsView.superview === container.contentView {
                 container.contentView.insertSubview(leaving.view, belowSubview: itemsView)
             } else {
                 container.contentView.addSubview(leaving.view)
@@ -592,8 +600,7 @@ extension NavigationBarComponent.View {
                 leaving.appearance.animate(to: 1.0, spring: motion.transition)
                 capsule.leaving.append(leaving)
             }
-        } else {
-            let itemsView = self.inPlaceItemsView(slot)
+        } else if let itemsView = self.inPlaceItemsView(slot) {
             itemsView.layer.removeAllAnimations()
             let items = NavigationBarInPlaceCapsule.Items(view: itemsView, frame: frame, appearance: capsule.items?.appearance.value ?? 1.0, motion: motion)
             items.maxScale = motion.matchScale
@@ -650,7 +657,9 @@ extension NavigationBarComponent.View {
         }
         let slot: NavigationBarCapsuleSlot = self.rightPills.firstIndex(where: { $0.background === container }).map { .right($0) } ?? .left
         let capsule = NavigationBarInPlaceCapsule(slot: slot, container: container, frame: frame, tintColor: tintColor, isDark: isDark)
-        capsule.items = NavigationBarInPlaceCapsule.Items(view: self.inPlaceItemsView(slot), frame: target, appearance: 0.0, motion: self.inPlaceMotion)
+        if let itemsView = self.inPlaceItemsView(slot) {
+            capsule.items = NavigationBarInPlaceCapsule.Items(view: itemsView, frame: target, appearance: 0.0, motion: self.inPlaceMotion)
+        }
         if target != frame {
             capsule.animateFrame(to: target, spring: self.inPlaceMotion.transition)
             capsule.itemsTravelWithShape = true

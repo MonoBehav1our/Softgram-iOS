@@ -65,7 +65,8 @@ func infoItems(
     callMessages: [EngineMessage],
     chatLocation: ChatLocation,
     isOpenedFromChat: Bool,
-    isMyProfile: Bool
+    isMyProfile: Bool,
+    softgramMetadata: SoftgramProfileMetadata
 ) -> [(AnyHashable, [PeerInfoScreenItem])] {
     guard let data = data else {
         return []
@@ -975,6 +976,16 @@ func infoItems(
         }
     }
     
+    for row in softgramMetadata.rows(data: data, context: context, strings: presentationData.strings) {
+        items[currentPeerInfoSection, default: []].append(PeerInfoScreenLabeledValueItem(
+            id: row.id,
+            label: row.label,
+            text: row.value,
+            action: nil,
+            requestLayout: interaction.requestLayout
+        ))
+    }
+
     var result: [(AnyHashable, [PeerInfoScreenItem])] = []
     for section in InfoSection.allCases {
         if let sectionItems = items[section], !sectionItems.isEmpty {

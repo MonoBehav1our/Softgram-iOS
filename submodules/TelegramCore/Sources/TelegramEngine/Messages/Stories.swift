@@ -2108,6 +2108,17 @@ func _internal_deleteStories(account: Account, peerId: PeerId, ids: [Int32]) -> 
 }
 
 func _internal_markStoryAsSeen(account: Account, peerId: PeerId, id: Int32, asPinned: Bool) -> Signal<Never, NoError> {
+    return SoftgramSettings.ghostModeHides(.storyViews)
+    |> take(1)
+    |> mapToSignal { hideStoryViews -> Signal<Never, NoError> in
+        if hideStoryViews {
+            return .complete()
+        }
+        return markStoryAsSeen(account: account, peerId: peerId, id: id, asPinned: asPinned)
+    }
+}
+
+private func markStoryAsSeen(account: Account, peerId: PeerId, id: Int32, asPinned: Bool) -> Signal<Never, NoError> {
     if asPinned {
         return account.postbox.transaction { transaction -> Api.InputPeer? in
             return transaction.getPeer(peerId).flatMap(apiInputPeer)

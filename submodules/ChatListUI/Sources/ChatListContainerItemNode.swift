@@ -83,8 +83,12 @@ final class ChatListContainerItemNode: ASDisplayNode {
         
         self.listNode = ChatListNode(context: context, location: location, chatListFilter: filter, previewing: previewing, fillPreloadItems: controlsHistoryPreload, mode: chatListMode, theme: presentationData.theme, fontSize: presentationData.listsFontSize, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, nameSortOrder: presentationData.nameSortOrder, nameDisplayOrder: presentationData.nameDisplayOrder, animationCache: animationCache, animationRenderer: animationRenderer, disableAnimations: true, isInlineMode: isInlineMode, isSideList: isInlineMode && (controller?.isSideList ?? false), autoSetReady: autoSetReady, isMainTab: isMainTab)
         
-        if let controller, case .chatList(groupId: .root) = controller.location {
-            self.listNode.scrollHeightTopInset = ChatListNavigationBar.searchScrollHeight + ChatListNavigationBar.storiesScrollHeight
+        if let controller {
+            self.listNode.navigationSearchScrollHeight = controller.searchScrollHeight
+            self.listNode.scrollHeightTopInset = controller.searchScrollHeight
+            if controller.showsInlineSearch, case .chatList(groupId: .root) = controller.location {
+                self.listNode.scrollHeightTopInset += ChatListNavigationBar.storiesScrollHeight
+            }
         }
         if isInlineMode && (controller?.isSideList ?? false) {
             // The chat side list scrolls only as far as its rows reach: a short list does not pad itself out so its
@@ -301,9 +305,9 @@ final class ChatListContainerItemNode: ASDisplayNode {
             if !self.isUnderChatListNavigationBar {
                 navigationCollapse = 0.0
             } else if case let .known(value) = self.listNode.visibleContentOffset() {
-                navigationCollapse = min(value, ChatListNavigationBar.searchScrollHeight)
+                navigationCollapse = min(value, self.listNode.navigationSearchScrollHeight)
             } else {
-                navigationCollapse = ChatListNavigationBar.searchScrollHeight
+                navigationCollapse = self.listNode.navigationSearchScrollHeight
             }
             let minY: CGFloat = visualNavigationHeight - navigationCollapse
             

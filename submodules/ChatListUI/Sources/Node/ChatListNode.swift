@@ -1625,6 +1625,7 @@ public final class ChatListNode: ListViewImpl {
     private var chatFilterUpdatesDisposable: Disposable?
     private var updateIsMainTabDisposable: Disposable?
     
+    var navigationSearchScrollHeight: CGFloat = ChatListNavigationBar.searchScrollHeight
     public var scrollHeightTopInset: CGFloat {
         didSet {
             self.keepMinimalScrollHeightWithTopInset = self.scrollHeightTopInset
@@ -2493,7 +2494,7 @@ public final class ChatListNode: ListViewImpl {
             contacts,
             chatListFilters,
             accountIsPremium,
-            SoftgramSettings.systemAdsEnabled
+            SoftgramSettings.hideAllAds |> map { !$0 }
         )
         |> mapToQueue { (hideArchivedFolderByDefault, displayArchiveIntro, storageInfo, savedMessagesPeer, updateAndFilter, state, contacts, chatListFilters, accountIsPremiumAndPeer: ChatListNodeAccountPeerState, showSponsoredChannels) -> Signal<ChatListNodeListViewTransition, NoError> in
             let (update, filter) = updateAndFilter
@@ -3898,7 +3899,7 @@ public final class ChatListNode: ListViewImpl {
     }
     
     var isNavigationHidden: Bool {
-        return ChatListNavigationOffset.isNavigationHidden(self.visibleContentOffset())
+        return ChatListNavigationOffset.isNavigationHidden(self.visibleContentOffset(), searchScrollHeight: self.navigationSearchScrollHeight)
     }
     
     var isNavigationInAFinalState: Bool {
@@ -3922,7 +3923,7 @@ public final class ChatListNode: ListViewImpl {
     }
     
     func adjustScrollOffsetForNavigation(isNavigationHidden: Bool) {
-        if let offset = ChatListNavigationOffset.offsetMatching(isNavigationHidden: isNavigationHidden, from: self.visibleContentOffset()) {
+        if let offset = ChatListNavigationOffset.offsetMatching(isNavigationHidden: isNavigationHidden, from: self.visibleContentOffset(), searchScrollHeight: self.navigationSearchScrollHeight) {
             let scrollToItem = ListViewScrollToItem(index: 0, position: .top(-offset), animated: false, curve: .Default(duration: 0.0), directionHint: .Up)
             self.transaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous], scrollToItem: scrollToItem, updateSizeAndInsets: nil, stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
         }

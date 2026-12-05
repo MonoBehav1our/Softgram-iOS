@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Softgram Icon Studio</title>
+<style>
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101117; color: #eeeff5; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { width: min(1120px, 100% - 36px); margin: 42px auto; }
+header { display: flex; justify-content: space-between; align-items: end; gap: 20px; flex-wrap: wrap; margin-bottom: 24px; }
+h1 { margin: 0; font-size: clamp(24px, 4vw, 40px); letter-spacing: -.05em; }
+h2 { font-size: 15px; margin: 0 0 12px; }
+p { margin: 7px 0 0; color: #a9aec2; font-size: 13px; line-height: 1.5; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(290px, .75fr); gap: 16px; }
+.panel { background: #191b25; border: 1px solid #2c3041; border-radius: 20px; padding: 18px; min-width: 0; }
+.previews { display: flex; align-items: center; justify-content: center; gap: clamp(18px, 5vw, 48px); min-height: 320px; background: #12131b; border-radius: 14px; padding: 22px; }
+figure { margin: 0; text-align: center; }
+figcaption { margin-top: 9px; color: #b7bdd3; font: 12px ui-monospace, monospace; }
+canvas { display: block; }
+.stage { max-width: 100%; height: auto; border-radius: 22%; }
+.checker { background: repeating-conic-gradient(#292d40 0% 25%, #222534 0% 50%) 0 0 / 16px 16px; }
+.controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.theme-settings { min-width: 0; margin: 0; padding: 10px; border: 1px solid #3c4054; border-radius: 8px; }
+.theme-settings legend { padding: 0 5px; font-size: 13px; }
+label[hidden], button[hidden] { display: none; }
+label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: #c9cce0; min-width: 0; }
+.wide { grid-column: 1 / -1; }
+input, select, button { font: inherit; color: inherit; }
+input:not([type=range]), select, button { min-width: 0; background: #242738; border: 1px solid #3a4058; border-radius: 9px; min-height: 35px; padding: 7px 9px; }
+input:not([type=range]), select { width: 100%; }
+input[type=range] { width: 100%; accent-color: #9daaff; }
+input[type=color] { padding: 3px; }
+.import { display: grid; gap: 7px; padding: 11px; border: 1px dashed #5e688e; border-radius: 12px; background: #1e2231; }
+.import.is-dropping { border-color: #b7c4ff; background: #303b61; }
+.import label { font-weight: 650; }
+.import input { padding: 4px; background: #191c28; }
+.import input::file-selector-button { font: inherit; margin-right: 7px; padding: 5px 8px; border: 0; border-radius: 5px; background: #adb9ff; color: #171a2c; cursor: pointer; }
+.import p { margin: 0; font-size: 11px; }
+button { cursor: pointer; }
+button:hover { background: #323852; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #adb9ff; outline-offset: 3px; }
+.primary { background: #a6b0ff; color: #15182a; border-color: #a6b0ff; font-weight: 650; }
+.primary:hover { background: #c1c8ff; }
+button:disabled { opacity: .55; cursor: wait; }
+.slots { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+.slot { padding: 8px 4px; display: grid; place-items: center; gap: 5px; font-size: 11px; }
+.slot[aria-pressed=true] { border-color: #adb9ff; background: #343c65; }
+.slot canvas { border-radius: 22%; width: min(49px, 100%); height: auto; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#status { min-height: 39px; overflow-wrap: anywhere; }
+@media (max-width: 735px) { main { margin: 20px auto; } .workspace { grid-template-columns: 1fr; } .previews { min-height: 220px; } .slots { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><h1>Softgram Icon Studio</h1></div>
+<div class="actions"><button id="exportOne">Скачать PNG</button><button class="primary" id="exportAll">Скачать 4 иконки ZIP</button></div>
+</header>
+<div class="workspace">
+<section class="panel" aria-label="Предпросмотр">
+<div class="previews">
+<figure><canvas class="stage checker" id="preview" width="220" height="220" aria-label="Крупный предпросмотр"></canvas><figcaption>220 px</figcaption></figure>
+<figure><canvas class="stage checker" id="small" width="60" height="60" aria-label="Предпросмотр 60 пикселей"></canvas><figcaption>60 px</figcaption></figure>
+</div>
+<div class="slots" id="slots" aria-label="Варианты"></div>
+<p id="status" role="status">Распакуй ZIP и открой нужный пакет .icon в Icon Composer.</p>
+</section>
+<section class="panel">
+<h2 id="editing">Настройки варианта</h2>
+<div class="controls" id="controls">
+<div class="import wide" id="importZone">
+<label for="source">Своё изображение</label>
+<input type="file" id="source" accept="image/*" aria-describedby="importHelp">
+<button type="button" id="removeSource" hidden>Убрать своё изображение</button>
+<p id="importHelp">Перетащи картинку сюда или вставь через ⌘V. Если окно выбора не открывается в предпросмотре, открой HTML в Chrome или Safari.</p>
+</div>
+<p class="wide">Фоны общие для всех четырёх иконок. Цвет точек настраивается для выбранной иконки.</p>
+<label class="wide">Предпросмотр<select id="appearance"><option value="light">Светлая тема</option><option value="dark">Тёмная тема</option></select></label>
+<fieldset class="controls wide theme-settings" id="lightSettings">
+<legend>Светлая тема</legend>
+<label>Тип фона<select name="background"><option value="solid">Однотонный</option><option value="gradient">Градиент</option><option value="transparent">Прозрачный</option></select></label>
+<label>Цвет точек<input type="color" name="ink"></label>
+<label>Цвет фона<input type="color" name="base"></label>
+<label>Второй цвет фона<input type="color" name="end"></label>
+</fieldset>
+<fieldset class="controls wide theme-settings" id="darkSettings">
+<legend>Тёмная тема</legend>
+<label>Тип фона<select name="background"><option value="solid">Однотонный</option><option value="gradient">Градиент</option><option value="transparent">Прозрачный</option></select></label>
+<label>Цвет точек<input type="color" name="ink"></label>
+<label>Цвет фона<input type="color" name="base"></label>
+<label>Второй цвет фона<input type="color" name="end"></label>
+</fieldset>
+<label>Контраст маски <output id="contrastValue"></output><input type="range" id="contrast" min="0" max="90" step="5"></label>
+<label id="samplingLabel" class="wide" hidden>Тип маски<select id="sampling"><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label>
+</div>
+
+</section>
+</div>
+</main>
+<script>
+"use strict";
+
+const sharedBackgrounds = {
+    light: { background: "gradient", base: "#0007cc", end: "#24a1e0" },
+    dark: { background: "gradient", base: "#0a0a0a", end: "#0006b3" }
+};
+
+const presets = [
+    { name: "Полёт", shape: "flight", filename: "Softgram Flight.png" },
+    { name: "Outline", shape: "outline", filename: "Softgram Outline.png" },
+    { name: "Inverse", shape: "inverse", filename: "Softgram Inverse.png", size: 2048, contrast: 55 },
+    { name: "Ghost", shape: "ghost", filename: "Softgram Ghost.png" },
+].map(preset => ({
+    contrast: 0,
+    size: 1024,
+    sampling: "light",
+    ink: { light: "#ffffff", dark: "#ffffff" },
+    ...preset
+}));
+
+const get = id => document.getElementById(id);
+const slots = [];
+const themeControls = {
+    light: get("lightSettings"),
+    dark: get("darkSettings")
+};
+const mask = document.createElement("canvas");
+const maskContext = mask.getContext("2d", { willReadFrequently: true });
+const exportCanvas = document.createElement("canvas");
+let selected = 0;
+let appearance = "light";
+const pendingImports = new WeakMap();
+
+const gridSize = 32;
+const motifExtent = 0.86;
+const inverseFieldExtent = 1;
+
+function planePath(context) {
+    context.beginPath();
+    context.moveTo(12, 47);
+    context.quadraticCurveTo(49, 30, 82, 17);
+    context.bezierCurveTo(89, 14, 93, 16, 92, 23);
+    context.bezierCurveTo(90, 43, 86, 67, 82, 80);
+    context.quadraticCurveTo(80, 87, 73, 83);
+    context.quadraticCurveTo(60, 75, 47, 65);
+    context.quadraticCurveTo(42, 61, 47, 56);
+    context.lineTo(72, 34);
+    context.quadraticCurveTo(73, 31, 69, 33);
+    context.lineTo(36, 55);
+    context.quadraticCurveTo(30, 59, 23, 57);
+    context.lineTo(12, 54);
+    context.quadraticCurveTo(4, 51, 12, 47);
+    context.closePath();
+}
+
+function drawShape(context, shape) {
+    switch (shape) {
+    case "flight":
+        planePath(context);
+        context.fill();
+        break;
+    case "outline":
+        context.lineWidth = 6;
+        context.lineJoin = "round";
+        context.lineCap = "round";
+        planePath(context);
+        context.stroke();
+        break;
+    case "inverse": {
+        context.fillRect(0, 0, 100, 100);
+        context.save();
+        const cutoutScale = motifExtent / inverseFieldExtent;
+        // Center the visual weight of the plane within the square dot field.
+        context.translate(50 - 56 * cutoutScale, 50 - 50 * cutoutScale);
+        context.scale(cutoutScale, cutoutScale);
+        context.globalCompositeOperation = "destination-out";
+        planePath(context);
+        context.fill();
+        context.restore();
+        break;
+    }
+    case "ghost":
+        context.save();
+        context.translate(0, -3);
+        context.lineWidth = 6;
+        context.lineCap = "round";
+        context.lineJoin = "round";
+        context.beginPath();
+        context.moveTo(19, 47);
+        context.lineTo(81, 47);
+        context.moveTo(26, 47);
+        context.lineTo(33, 22);
+        context.lineTo(48, 29);
+        context.lineTo(64, 22);
+        context.lineTo(74, 47);
+        context.stroke();
+
+        context.beginPath();
+        context.moveTo(45, 70);
+        context.lineTo(55, 70);
+        context.stroke();
+        for (const x of [32, 68]) {
+            context.beginPath();
+            context.ellipse(x, 71, 13, 11, 0, 0, Math.PI * 2);
+            context.stroke();
+        }
+        context.restore();
+        break;
+    }
+}
+
+function readMask(options) {
+    const { shape, image } = options;
+    const cols = gridSize;
+    const rows = gridSize;
+    mask.width = cols;
+    mask.height = rows;
+    if (image) {
+        const imageScale = Math.min(1 / image.naturalWidth, 1 / image.naturalHeight) * 0.9;
+        const width = image.naturalWidth * imageScale * cols;
+        const height = image.naturalHeight * imageScale * rows;
+        maskContext.drawImage(image, (cols - width) / 2, (rows - height) / 2, width, height);
+    } else {
+        maskContext.setTransform(cols / 100, 0, 0, rows / 100, 0, 0);
+        maskContext.fillStyle = maskContext.strokeStyle = "#fff";
+        drawShape(maskContext, shape);
+    }
+    return maskContext.getImageData(0, 0, cols, rows).data;
+}
+
+function render(canvas, options, style) {
+    const { shape, image, contrast, sampling } = options;
+    const cols = gridSize;
+    const rows = gridSize;
+    const context = canvas.getContext("2d");
+    const size = canvas.width;
+    context.clearRect(0, 0, size, size);
+    if (style.background !== "transparent") {
+        let fill = style.base;
+        if (style.background === "gradient") {
+            fill = context.createLinearGradient(0, 0, 0, size);
+            fill.addColorStop(0, style.base);
+            fill.addColorStop(1, style.end);
+        }
+        context.fillStyle = fill;
+        context.fillRect(0, 0, size, size);
+    }
+    const maskPixels = readMask(options);
+    const extent = shape === "inverse" && !image ? inverseFieldExtent : motifExtent;
+    const margin = size * (1 - extent) / 2;
+    const cellWidth = size * extent / cols;
+    const cellHeight = size * extent / rows;
+    const maxDotRadius = Math.min(cellWidth, cellHeight) * 0.39 * 0.8;
+    context.fillStyle = style.ink;
+    for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+            const index = (y * cols + x) * 4;
+            const coverage = maskPixels[index + 3] / 255;
+            const light = (maskPixels[index] * .2126 + maskPixels[index + 1] * .7152 + maskPixels[index + 2] * .0722) / 255;
+            const tone = !image ? 1 : sampling === "dark" ? 1 - light : light;
+            const strength = coverage * tone;
+            if (strength <= contrast / 100 || strength < 0.04) continue;
+            const centerX = margin + (x + .5) * cellWidth;
+            const centerY = margin + (y + .5) * cellHeight;
+            // Coverage controls area, so dots taper along the edge without a hard outline.
+            context.beginPath();
+            context.arc(centerX, centerY, maxDotRadius * Math.sqrt(strength), 0, Math.PI * 2);
+            context.fill();
+        }
+    }
+}
+
+function styleFor(preset, theme) {
+    return { ...sharedBackgrounds[theme], ink: preset.ink[theme] };
+}
+
+function updateLabels(options) {
+    for (const [theme, controls] of Object.entries(themeControls)) {
+        const style = styleFor(options, theme);
+        for (const field of controls.querySelectorAll("[name]")) field.value = style[field.name];
+        controls.querySelector('[name="base"]').closest("label").hidden = style.background === "transparent";
+        controls.querySelector('[name="end"]').closest("label").hidden = style.background !== "gradient";
+    }
+    get("contrast").value = options.contrast;
+    get("contrastValue").textContent = options.contrast + "%";
+    get("sampling").value = options.sampling;
+    get("samplingLabel").hidden = !options.image;
+    get("removeSource").hidden = !options.image;
+}
+
+function refresh() {
+    const options = presets[selected];
+    updateLabels(options);
+    const style = styleFor(options, appearance);
+    render(get("preview"), options, style);
+    render(get("small"), options, style);
+    render(slots[selected].firstElementChild, options, style);
+}
+
+function selectPreset(index) {
+    selected = index;
+    slots.forEach((slot, i) => slot.setAttribute("aria-pressed", i === index));
+    get("editing").textContent = "Настройки · " + presets[index].name;
+    refresh();
+}
+
+presets.forEach((preset, index) => {
+    const slot = document.createElement("button");
+    const thumbnail = document.createElement("canvas");
+    thumbnail.width = thumbnail.height = 54;
+    thumbnail.className = "checker";
+    thumbnail.setAttribute("aria-hidden", "true");
+    slot.className = "slot";
+    slot.append(thumbnail, preset.name);
+    slot.addEventListener("click", () => selectPreset(index));
+    get("slots").append(slot);
+    slots.push(slot);
+    render(thumbnail, preset, styleFor(preset, appearance));
+});
+
+get("appearance").addEventListener("change", event => {
+    appearance = event.target.value;
+    presets.forEach((preset, index) => render(slots[index].firstElementChild, preset, styleFor(preset, appearance)));
+    refresh();
+});
+
+for (const [theme, controls] of Object.entries(themeControls)) {
+    controls.addEventListener("input", event => {
+        const field = event.target;
+        if (field.name === "ink") {
+            presets[selected].ink[theme] = field.value;
+        } else {
+            sharedBackgrounds[theme][field.name] = field.value;
+            presets.forEach((preset, index) => {
+                if (index !== selected) render(slots[index].firstElementChild, preset, styleFor(preset, appearance));
+            });
+        }
+        refresh();
+    });
+}
+
+get("contrast").addEventListener("input", event => {
+    presets[selected].contrast = Number(event.target.value);
+    refresh();
+});
+
+get("sampling").addEventListener("change", event => {
+    presets[selected].sampling = event.target.value;
+    refresh();
+});
+
+get("removeSource").addEventListener("click", () => {
+    const options = presets[selected];
+    pendingImports.delete(options);
+    delete options.image;
+    refresh();
+});
+
+async function importImage(file) {
+    const target = selected;
+    const options = presets[target];
+    const request = Symbol();
+    pendingImports.set(options, request);
+    const url = URL.createObjectURL(file);
+    try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        if (pendingImports.get(options) !== request) return;
+        options.image = image;
+        render(slots[target].firstElementChild, options, styleFor(options, appearance));
+        selectPreset(selected);
+        get("status").textContent = "Загружен файл «" + file.name + "».";
+    } catch {
+        if (pendingImports.get(options) === request) {
+            get("status").textContent = "Не удалось открыть «" + file.name + "». Попробуй PNG, JPEG или WebP.";
+        }
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
+get("source").addEventListener("change", event => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (file) void importImage(file);
+});
+
+function isFileDrag(event) {
+    return event.dataTransfer?.types.includes("Files");
+}
+
+document.addEventListener("dragover", event => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    get("importZone").classList.add("is-dropping");
+});
+
+document.addEventListener("dragleave", event => {
+    if (!event.relatedTarget) get("importZone").classList.remove("is-dropping");
+});
+
+document.addEventListener("drop", event => {
+    get("importZone").classList.remove("is-dropping");
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    const file = event.dataTransfer.files[0];
+    if (file) void importImage(file);
+});
+
+document.addEventListener("paste", event => {
+    const file = Array.from(event.clipboardData?.files ?? []).find(item => item.type.startsWith("image/"));
+    if (!file) return;
+    event.preventDefault();
+    void importImage(file);
+});
+
+
+async function exportPng(options, ink, size = options.size) {
+    exportCanvas.width = exportCanvas.height = size;
+    render(exportCanvas, options, { ink, background: "transparent" });
+    return new Promise((resolve, reject) => {
+        exportCanvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("PNG не удалось создать.")), "image/png");
+    });
+}
+
+function iconColor(hex) {
+    const rgb = [1, 3, 5].map(offset => (parseInt(hex.slice(offset, offset + 2), 16) / 255).toFixed(5));
+    return "srgb:" + [...rgb, "1.00000"].join(",");
+}
+
+function iconBackground(style) {
+    if (style.background === "transparent") return { solid: "srgb:0.00000,0.00000,0.00000,0.00000" };
+    if (style.background === "gradient") return { "linear-gradient": [iconColor(style.base), iconColor(style.end)] };
+    return { solid: iconColor(style.base) };
+}
+
+function iconDocument(styles, assetName) {
+    const variants = (light, dark) => [
+        { value: light },
+        { appearance: "dark", value: dark }
+    ];
+    return {
+        "fill-specializations": variants(iconBackground(styles.light), iconBackground(styles.dark)),
+        groups: [{
+            layers: [{
+                "image-name": assetName,
+                name: "Dots",
+                "fill-specializations": variants({ solid: iconColor(styles.light.ink) }, { solid: iconColor(styles.dark.ink) })
+            }]
+        }],
+        "supported-platforms": { squares: "shared" }
+    };
+}
+
+async function exportIcon(options) {
+    const folder = options.filename.replace(/\.png$/, ".icon");
+    const assetName = options.filename;
+    const document = iconDocument(options.styles, assetName);
+    // Match the native 1024-point icon canvas regardless of the standalone PNG resolution.
+    const mask = await exportPng(options, "#ffffff", 1024);
+    return [
+        { name: folder + "/icon.json", blob: new Blob([JSON.stringify(document, null, 2)], { type: "application/json" }) },
+        { name: folder + "/Assets/" + assetName, blob: mask }
+    ];
+}
+
+function download(name, blob) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
+    for (let i = 0; i < 8; i++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
+    return value;
+});
+function checksum(bytes) {
+    let crc = 0xffffffff;
+    for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
+    return (crc ^ 0xffffffff) >>> 0;
+}
+
+async function makeZip(entries) {
+    // PNG is already compressed, so ZIP can store its bytes directly.
+    const files = [];
+    const directory = [];
+    let offset = 0;
+    for (const { name, blob } of entries) {
+        const filename = new TextEncoder().encode(name);
+        const data = new Uint8Array(await blob.arrayBuffer());
+        const crc = checksum(data);
+        const local = new DataView(new ArrayBuffer(30));
+        local.setUint32(0, 0x04034b50, true);
+        local.setUint16(4, 20, true);
+        local.setUint16(12, 33, true);
+        local.setUint32(14, crc, true);
+        local.setUint32(18, data.length, true);
+        local.setUint32(22, data.length, true);
+        local.setUint16(26, filename.length, true);
+        const central = new DataView(new ArrayBuffer(46));
+        central.setUint32(0, 0x02014b50, true);
+        central.setUint16(4, 20, true);
+        central.setUint16(6, 20, true);
+        central.setUint16(14, 33, true);
+        central.setUint32(16, crc, true);
+        central.setUint32(20, data.length, true);
+        central.setUint32(24, data.length, true);
+        central.setUint16(28, filename.length, true);
+        central.setUint32(42, offset, true);
+        files.push(local.buffer, filename, data);
+        directory.push(central.buffer, filename);
+        offset += local.byteLength + filename.length + data.length;
+    }
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, entries.length, true);
+    end.setUint16(10, entries.length, true);
+    end.setUint32(12, directory.reduce((total, part) => total + part.byteLength, 0), true);
+    end.setUint32(16, offset, true);
+    return new Blob([...files, ...directory, end.buffer], { type: "application/zip" });
+}
+
+async function runExport(action) {
+    const buttons = [get("exportOne"), get("exportAll")];
+    buttons.forEach(button => button.disabled = true);
+    try {
+        await action();
+    } catch (error) {
+        get("status").textContent = error.name === "AbortError" ? "Экспорт отменён." : "Ошибка экспорта. " + error.message;
+    } finally {
+        buttons.forEach(button => button.disabled = false);
+    }
+}
+
+get("exportOne").addEventListener("click", () => runExport(async () => {
+    const preset = presets[selected];
+    download(preset.filename, await exportPng(preset, styleFor(preset, appearance).ink));
+    get("status").textContent = "Готово. " + preset.filename;
+}));
+
+get("exportAll").addEventListener("click", () => runExport(async () => {
+    const options = presets.map(preset => ({
+        ...preset,
+        styles: { light: styleFor(preset, "light"), dark: styleFor(preset, "dark") }
+    }));
+    get("status").textContent = "Собираю четыре пакета .icon…";
+    const entries = [];
+    for (const preset of options) entries.push(...await exportIcon(preset));
+    download("Softgram Icons.zip", await makeZip(entries));
+    get("status").textContent = "Готово. Распакуй Softgram Icons.zip и открой нужный .icon.";
+}));
+
+selectPreset(0);
+</script>
+</body>
+</html>

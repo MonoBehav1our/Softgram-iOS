@@ -108,6 +108,8 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     private let storyListContext: PeerExpiringStoryListContext?
     private let firstStoryState: PeerExpiringStoryListContext.State?
     private var dataDisposable: Disposable?
+    private var softgramMetadata: SoftgramProfileMetadata
+    private var softgramMetadataDisposable: Disposable?
     private var settingsDisposable: Disposable?
     /// Opened from a reaction: the reaction's message, for `canDeleteReaction`.
     private var reactionDisposable: Disposable?
@@ -191,6 +193,8 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         let screenData = initialData.screenData
         let sharedPresentationData = initialData.sharedPresentationData
         let firstData = initialData.firstData
+        let softgramMetadata = SoftgramProfileMetadata.current
+        self.softgramMetadata = softgramMetadata
 
         self.context = context
         self.peerId = peerId
@@ -292,7 +296,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
 
         super.init(
             context: context,
-            component: ProfileScreenComponent(context: context, peerId: peerId, isOpenedFromChat: isOpenedFromChat, data: firstData, presentationData: initialPresentationData, isContactForced: firstData.forceIsContact, reaction: initialReaction, callEntries: callEntries, accountIsFromUS: false, translationSettings: .defaultSettings, storyListContext: initialData.storyListContext, storyState: initialData.firstStoryState, markFiles: initialData.markFiles),
+            component: ProfileScreenComponent(context: context, peerId: peerId, isOpenedFromChat: isOpenedFromChat, data: firstData, presentationData: initialPresentationData, isContactForced: firstData.forceIsContact, reaction: initialReaction, callEntries: callEntries, accountIsFromUS: false, translationSettings: .defaultSettings, storyListContext: initialData.storyListContext, storyState: initialData.firstStoryState, markFiles: initialData.markFiles, softgramMetadata: softgramMetadata),
             navigationBarAppearance: .transparent,
             updatedPresentationData: (initial: initialPresentationData, signal: sharedPresentationData.get())
         )
@@ -411,6 +415,15 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         if firstData.members != nil, let peerId = firstData.peer?.id {
             self.search.prepareMembersSearch(peerId: peerId)
         }
+
+        self.softgramMetadataDisposable = (SoftgramProfileMetadata.updates(context: context, peerId: peerId)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] metadata in
+            guard let self, self.softgramMetadata != metadata else {
+                return
+            }
+            self.softgramMetadata = metadata
+            self.updatePageComponent()
+        })
 
         self.dataDisposable = (combineLatest(queue: Queue.mainQueue(), self.screenData.get(), sharedPresentationData.get(), safetyHandler.forceIsContact.get())
         |> deliverOnMainQueue).startStrict(next: { [weak self] data, presentationData, forceIsContact in
@@ -773,7 +786,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     }
 
     private func updatePageComponent(transition: ComponentTransition = .immediate) {
-        self.updateComponent(component: AnyComponent(ProfileScreenComponent(context: self.context, peerId: self.peerId, isOpenedFromChat: self.isOpenedFromChat, data: self.currentData, presentationData: self.presentationData, isContactForced: self.isContactForced, reaction: self.reactionState, callEntries: self.callEntries, accountIsFromUS: self.accountIsFromUS, translationSettings: self.translationSettings, storyListContext: self.storyListContext, storyState: self.firstStoryState)), transition: transition)
+        self.updateComponent(component: AnyComponent(ProfileScreenComponent(context: self.context, peerId: self.peerId, isOpenedFromChat: self.isOpenedFromChat, data: self.currentData, presentationData: self.presentationData, isContactForced: self.isContactForced, reaction: self.reactionState, callEntries: self.callEntries, accountIsFromUS: self.accountIsFromUS, translationSettings: self.translationSettings, storyListContext: self.storyListContext, storyState: self.firstStoryState, softgramMetadata: self.softgramMetadata)), transition: transition)
     }
 
     required public init(coder aDecoder: NSCoder) {
@@ -785,6 +798,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         self.forumTopicExceptionsDisposable?.dispose()
         self.personalChannelsDisposable?.dispose()
         self.dataDisposable?.dispose()
+        self.softgramMetadataDisposable?.dispose()
         self.settingsDisposable?.dispose()
         self.reactionDisposable?.dispose()
         self.hiddenMediaDisposable?.dispose()

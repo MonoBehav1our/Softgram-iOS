@@ -199,11 +199,9 @@ open class TabBarControllerImpl: ViewController, TabBarController {
     private var didAppear: Bool = false
     private var neighbourPreloadGeneration: Int = 0
     
-    /// The server's killswitch for swipes between tabs (`ios_killswitch_disable_tab_swipe`, wired by
-    /// `TelegramRootController`), asked again at every use. While it answers true the tab bar takes no swipe
-    /// (`takesSwipesBetweenTabs` is false, so the chat lists' folder pagers keep their outward swipes and the story
-    /// camera's, as before the swipe) and loads no tab ahead of time beside the selected one.
+    /// While this returns true, the tab bar leaves swipes to its current controller and preloads no adjacent tabs.
     public var swipesBetweenTabsDisabled: () -> Bool = { false }
+    public var openSearch: (() -> Void)?
     
     private var theme: PresentationTheme
     private var strings: PresentationStrings
@@ -374,6 +372,9 @@ open class TabBarControllerImpl: ViewController, TabBarController {
             self?.currentController?.toolbarActionSelected(action: action)
         }, disabledPressed: { [weak self] in
             self?.currentController?.tabBarDisabledAction()
+        }, openSearch: { [weak self] in
+            self?.pendingControllerDisposable.set(nil)
+            self?.openSearch?()
         }, activateSearch: { [weak self] in
             guard let self else {
                 return
@@ -1083,6 +1084,10 @@ open class TabBarControllerImpl: ViewController, TabBarController {
     }
         
     public func setControllers(_ controllers: [ViewController], selectedIndex: Int?) {
+        self.setControllers(controllers, selectedIndex: selectedIndex, searchAfter: nil)
+    }
+
+    public func setControllers(_ controllers: [ViewController], selectedIndex: Int?, searchAfter: ViewController?) {
         // A swipe between tabs is between two of the tabs being replaced: it ends where it is.
         self.finishTabSwipeImmediately()
         
@@ -1098,7 +1103,10 @@ open class TabBarControllerImpl: ViewController, TabBarController {
         
         let tabBarItems = self.controllers.map({ TabBarNodeItem(item: $0.tabBarItem, contextActionType: $0.tabBarItemContextActionType) })
         
-        self.tabBarControllerNode.updateTabBarItems(items: tabBarItems)
+        let searchItemIndex = searchAfter.flatMap { controller in
+            controllers.firstIndex(where: { $0 === controller }).map { $0 + 1 }
+        }
+        self.tabBarControllerNode.updateTabBarItems(items: tabBarItems, searchItemIndex: searchItemIndex)
         
         let signals = combineLatest(self.controllers.map({ $0.tabBarItem }).map { tabBarItem -> Signal<Bool, NoError> in
             if let tabBarItem = tabBarItem, tabBarItem.image == nil {

@@ -269,6 +269,8 @@ func confirmStoredMessagesOnce(accountPeerId: PeerId, postbox: Postbox, source: 
 /// Returns the ids it deleted: the private-chat and basic-group ones, then the channel ones, each in the order given.
 @discardableResult
 func deleteStoredMessagesAsReceivedDeletion(transaction: Transaction, mediaBox: MediaBox, ids: [MessageId]) -> [MessageId] {
+    softgramRestoreNotifiedMessages(transaction: transaction, ids: ids)
+    softgramArchiveReceivedDeletions(transaction: transaction, ids: ids)
     var regularIds: [MessageId] = []
     var channelIds: [MessageId] = []
     for id in ids {
@@ -329,6 +331,11 @@ func applyStoredMessageConfirmation(transaction: Transaction, accountPeerId: Pee
     let deletedIds = deleteStoredMessagesAsReceivedDeletion(transaction: transaction, mediaBox: mediaBox, ids: missingIds)
     if !refreshed.isEmpty {
         updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: confirmation.peers)
+        for message in refreshed {
+            if case let .Id(id) = message.id, let previous = transaction.getMessage(id) {
+                softgramArchivePreviousVersion(transaction: transaction, previous: previous, replacement: message)
+            }
+        }
         let _ = transaction.addMessages(refreshed, location: .Random)
     }
 

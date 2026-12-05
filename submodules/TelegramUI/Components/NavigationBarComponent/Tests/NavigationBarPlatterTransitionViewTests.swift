@@ -80,8 +80,8 @@ final class NavigationBarPlatterTransitionViewTests: XCTestCase {
         return NavigationBarComponent.Button(id: id, content: .custom(AnyComponent(PlatterTestButtonComponent(width: width, color: color))), tint: tint, action: { _ in })
     }
 
-    private func side(back: NavigationBarComponent.Back? = .back, left: NavigationBarComponent.Button? = nil, right: [NavigationBarComponent.Button]) -> NavigationBarPlatterTransitionView.Side {
-        let content = NavigationBarComponent.Content(title: .text(""), back: back, leftButton: left, rightButtons: right, backPressed: {})
+    private func side(back: NavigationBarComponent.Back? = .back, left: NavigationBarComponent.Button? = nil, additionalLeft: NavigationBarComponent.Button? = nil, right: [NavigationBarComponent.Button]) -> NavigationBarPlatterTransitionView.Side {
+        let content = NavigationBarComponent.Content(title: .text(""), back: back, leftButton: left, additionalLeftButton: additionalLeft, rightButtons: right, backPressed: {})
         return NavigationBarPlatterTransitionView.Side(content: content, theme: self.makeTheme(), strings: NavigationBarStrings(back: "Back", close: "Close", more: "More"), leftInset: 16.0, rightInset: 16.0, trailingButtonsInset: 0.0, rowFrame: CGRect(x: 0.0, y: 0.0, width: 390.0, height: 44.0))
     }
 
@@ -378,6 +378,42 @@ final class NavigationBarPlatterTransitionViewTests: XCTestCase {
     // avatar.
     private func titlePill(_ frame: CGRect, contents: UIView) -> NavigationBarTransitionTitlePill {
         return NavigationBarTransitionTitlePill(frame: frame, signature: ObjectIdentifier(contents), lendContent: { contents })
+    }
+
+    func test_chatsCapsulesMatchBackAndSplitBetweenTitleAndAvatar() throws {
+        let ghost = NavigationBarComponent.Button(id: "ghostMode", content: .custom(AnyComponent(PlatterTestButtonComponent(width: 44.0))), joinsLeadingCapsule: true, action: { _ in })
+        let chats = self.side(back: nil, left: self.button("proxy"), additionalLeft: ghost, right: [self.button("compose"), self.button("story")])
+        var chat = self.side(right: [self.button("avatar")])
+        let titleFrame = CGRect(x: 125.0, y: 0.0, width: 140.0, height: 44.0)
+        chat.titlePill = self.titlePill(titleFrame, contents: UIView())
+        let view = self.makeView(bottom: chats, top: chat)
+        view.isReduceMotionEnabled = { false }
+        view.glassMergesShapes = { true }
+        let roles: [NavigationBarPlatterTransitionView.Role] = [.leading, .trailing(0)]
+
+        view.beginTransition(isInteractive: false, toTop: true)
+        let start = try roles.map { try XCTUnwrap(view.platterStateForTesting($0)?.frame) }
+        let pushShapes = try roles.map { try XCTUnwrap(view.platterIdentityForTesting($0)) }
+        XCTAssertEqual(start[0].width, 88.0)
+        XCTAssertEqual(start[1].width, 88.0)
+        XCTAssertNil(view.platterIdentityForTesting(.additionalLeading))
+        XCTAssertEqual(view.platterStateForTesting(.trailing(1))?.frame, start[1])
+
+        self.advance(view, by: 1.5)
+        let end = try roles.map { try XCTUnwrap(view.platterStateForTesting($0)?.frame) }
+        XCTAssertEqual(view.platterStateForTesting(.trailing(1))?.frame, titleFrame)
+        XCTAssertEqual(end[1], CGRect(x: 330.0, y: 0.0, width: 44.0, height: 44.0))
+        XCTAssertEqual(roles.map { view.platterIdentityForTesting($0) }, pushShapes.map(Optional.some))
+
+        view.beginTransition(isInteractive: true, toTop: false)
+        XCTAssertEqual(view.platterStateForTesting(.trailing(1))?.frame, titleFrame)
+        let popShapes = try roles.map { try XCTUnwrap(view.platterIdentityForTesting($0)) }
+        view.endInteraction(towardTop: false)
+        let avatarGlassContainer = try XCTUnwrap(view.glassContainerForTesting(.trailing(0)))
+        XCTAssertTrue(view.glassContainerForTesting(.trailing(1)) === avatarGlassContainer)
+        self.advance(view, by: 1.5)
+        XCTAssertEqual(try roles.map { try XCTUnwrap(view.platterStateForTesting($0)?.frame) }, start)
+        XCTAssertEqual(roles.map { view.platterIdentityForTesting($0) }, popShapes.map(Optional.some))
     }
 
     func test_titlePill_isTheSecondRightPlatter_theCapsuleMorphsIntoIt() {

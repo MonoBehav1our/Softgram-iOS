@@ -27,9 +27,9 @@ final class NewsFeedAdsModel {
     var updated: (() -> Void)?
 
     init(engine: TelegramEngine, feed: EngineFeedSponsoredMessagesFeed) {
-        self.adsPreferenceDisposable = (SoftgramSettings.systemAdsEnabled
-        |> deliverOnMainQueue).start(next: { [weak self] enabled in
-            self?.setAdsEnabled(enabled, engine: engine, feed: feed)
+        self.adsPreferenceDisposable = (SoftgramSettings.hideAllAds
+        |> deliverOnMainQueue).start(next: { [weak self] hideAds in
+            self?.setAdsEnabled(!hideAds, engine: engine, feed: feed)
         })
     }
 

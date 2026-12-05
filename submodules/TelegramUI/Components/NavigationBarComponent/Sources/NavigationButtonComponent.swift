@@ -45,6 +45,9 @@ final class NavigationButtonComponent: Component {
         if lhs.isEnabled != rhs.isEnabled {
             return false
         }
+        if (lhs.contextAction == nil) != (rhs.contextAction == nil) {
+            return false
+        }
         if lhs.borrowsNode != rhs.borrowsNode {
             return false
         }
@@ -81,6 +84,7 @@ final class NavigationButtonComponent: Component {
 
         private(set) var moreButton: MoreHeaderButton?
 
+        private lazy var contextPress = UILongPressGestureRecognizer(target: self, action: #selector(self.contextPressed(_:)))
         private var component: NavigationButtonComponent?
         private var currentColor: UIColor?
 
@@ -88,6 +92,8 @@ final class NavigationButtonComponent: Component {
             super.init(frame: frame)
 
             self.addTarget(self, action: #selector(self.pressed), for: .touchUpInside)
+            self.contextPress.isEnabled = false
+            self.addGestureRecognizer(self.contextPress)
 
             self.highligthedChanged = { [weak self] highlighted in
                 guard let self else {
@@ -116,6 +122,12 @@ final class NavigationButtonComponent: Component {
 
         @objc private func pressed() {
             self.component?.pressed(self)
+        }
+
+        @objc private func contextPressed(_ gesture: UILongPressGestureRecognizer) {
+            if gesture.state == .began {
+                self.component?.contextAction?(self, nil)
+            }
         }
 
         /// Takes the hosted node back once its loan has ended (`NavigationBarNodeLoan.end`).
@@ -371,6 +383,7 @@ final class NavigationButtonComponent: Component {
                 customView.view?.removeFromSuperview()
             }
 
+            self.contextPress.isEnabled = component.isEnabled && !isMore && component.contextAction != nil
             if isMore {
                 let moreButton: MoreHeaderButton
                 if let current = self.moreButton, !colorUpdated {

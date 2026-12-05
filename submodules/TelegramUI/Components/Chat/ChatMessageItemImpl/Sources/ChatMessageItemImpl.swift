@@ -314,6 +314,16 @@ public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible
         self.headers = headers
     }
     
+    private var messageOpacity: CGFloat {
+        if self.message.id.namespace == Namespaces.Message.SoftgramArchived {
+            return 0.65
+        }
+        if self.associatedData.subject != .scheduledMessages, self.message.ghostModeScheduleAttribute != nil, !self.message.flags.contains(.Failed) {
+            return 0.7
+        }
+        return 1.0
+    }
+
     public func nodeConfiguredForParams(async: @escaping (@escaping () -> Void) -> Void, params: ListViewItemLayoutParams, synchronousLoads: Bool, neighbors: ListViewItemNeighbors, completion: @escaping (ListViewItemNode, @escaping () -> (Signal<Void, NoError>?, (ListViewItemApply) -> Void)) -> Void) {
         var viewClassName: AnyClass = ChatMessageBubbleItemNode.self
         
@@ -418,6 +428,10 @@ public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible
                 completion(node, {
                     return (nil, { info in
                         apply(.None, info, synchronousLoads)
+                        node.alpha = self.messageOpacity
+                        if self.message.id.namespace == Namespaces.Message.SoftgramArchived {
+                            node.isUserInteractionEnabled = false
+                        }
                     })
                 })
             }
@@ -540,6 +554,7 @@ public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible
     public func updateNode(async: @escaping (@escaping () -> Void) -> Void, node: @escaping () -> ListViewItemNode, params: ListViewItemLayoutParams, neighbors: ListViewItemNeighbors, animation: ListViewItemUpdateAnimation, completion: @escaping (ListViewItemNodeLayout, @escaping (ListViewItemApply) -> Void) -> Void) {
         Queue.mainQueue().async {
             if let nodeValue = node() as? ChatMessageItemView {
+                let wasArchived = nodeValue.item?.message.id.namespace == Namespaces.Message.SoftgramArchived
                 nodeValue.setupItem(self, synchronousLoad: false)
                 
                 let nodeLayout = nodeValue.asyncLayout()
@@ -564,6 +579,12 @@ public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible
                         completion(layout, { info in
                             apply(animation, info, false)
                             if let nodeValue = node() as? ChatMessageItemView {
+                                nodeValue.alpha = self.messageOpacity
+                                if self.message.id.namespace == Namespaces.Message.SoftgramArchived {
+                                    nodeValue.isUserInteractionEnabled = false
+                                } else if wasArchived {
+                                    nodeValue.isUserInteractionEnabled = true
+                                }
                                 nodeValue.safeInsets = UIEdgeInsets(top: 0.0, left: params.leftInset, bottom: 0.0, right: params.rightInset)
                                 nodeValue.updateSelectionState(animated: false)
                                 nodeValue.updateHighlightedState(animated: false)

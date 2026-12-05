@@ -369,6 +369,7 @@ private func extractAssociatedData(
     view: MessageHistoryView,
     automaticDownloadNetworkType: MediaAutoDownloadNetworkType,
     preferredStoryHighQuality: Bool,
+    showTimestampSeconds: Bool,
     animatedEmojiStickers: [String: [StickerPackItem]],
     additionalAnimatedEmojiStickers: [String: [Int: StickerPackItem]],
     premiumGiftStickers: [Int32: StickerPackItem],
@@ -456,7 +457,7 @@ private func extractAssociatedData(
         automaticDownloadPeerId = message.peerId
     }
     
-    return ChatMessageItemAssociatedData(automaticDownloadPeerType: automaticMediaDownloadPeerType, automaticDownloadPeerId: automaticDownloadPeerId, automaticDownloadNetworkType: automaticDownloadNetworkType, preferredStoryHighQuality: preferredStoryHighQuality, isRecentActions: false, subject: subject, contactsPeerIds: contactsPeerIds, channelDiscussionGroup: channelDiscussionGroup, animatedEmojiStickers: animatedEmojiStickers, additionalAnimatedEmojiStickers: additionalAnimatedEmojiStickers, premiumGiftStickers: premiumGiftStickers, tonGiftStickers: tonGiftStickers, currentlyPlayingMessageId: currentlyPlayingMessageId, isCopyProtectionEnabled: isCopyProtectionEnabled, availableReactions: availableReactions, availableMessageEffects: availableMessageEffects, savedMessageTags: savedMessageTags, defaultReaction: defaultReaction, areStarReactionsEnabled: areStarReactionsEnabled, isPremium: isPremium, accountPeer: accountPeer, alwaysDisplayTranscribeButton: alwaysDisplayTranscribeButton, topicAuthorId: topicAuthorId, hasBots: hasBots, translateToLanguage: translateToLanguage, maxReadStoryId: maxReadStoryId, recommendedChannels: recommendedChannels, audioTranscriptionTrial: audioTranscriptionTrial, chatThemes: chatThemes, deviceContactsNumbers: deviceContactsNumbers, isInline: isInline, showSensitiveContent: showSensitiveContent, isSuspiciousPeer: isSuspiciousPeer, accountCountry: accountCountry, isParticipant: isParticipant, invitedOn: invitedOn)
+    return ChatMessageItemAssociatedData(automaticDownloadPeerType: automaticMediaDownloadPeerType, automaticDownloadPeerId: automaticDownloadPeerId, automaticDownloadNetworkType: automaticDownloadNetworkType, preferredStoryHighQuality: preferredStoryHighQuality, showTimestampSeconds: showTimestampSeconds, isRecentActions: false, subject: subject, contactsPeerIds: contactsPeerIds, channelDiscussionGroup: channelDiscussionGroup, animatedEmojiStickers: animatedEmojiStickers, additionalAnimatedEmojiStickers: additionalAnimatedEmojiStickers, premiumGiftStickers: premiumGiftStickers, tonGiftStickers: tonGiftStickers, currentlyPlayingMessageId: currentlyPlayingMessageId, isCopyProtectionEnabled: isCopyProtectionEnabled, availableReactions: availableReactions, availableMessageEffects: availableMessageEffects, savedMessageTags: savedMessageTags, defaultReaction: defaultReaction, areStarReactionsEnabled: areStarReactionsEnabled, isPremium: isPremium, accountPeer: accountPeer, alwaysDisplayTranscribeButton: alwaysDisplayTranscribeButton, topicAuthorId: topicAuthorId, hasBots: hasBots, translateToLanguage: translateToLanguage, maxReadStoryId: maxReadStoryId, recommendedChannels: recommendedChannels, audioTranscriptionTrial: audioTranscriptionTrial, chatThemes: chatThemes, deviceContactsNumbers: deviceContactsNumbers, isInline: isInline, showSensitiveContent: showSensitiveContent, isSuspiciousPeer: isSuspiciousPeer, accountCountry: accountCountry, isParticipant: isParticipant, invitedOn: invitedOn)
 }
 
 private extension ChatHistoryLocationInput {
@@ -2224,7 +2225,37 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         let startTime = CFAbsoluteTimeGetCurrent()
         var measure_isFirstTime = true
         let messageViewQueue = Queue.mainQueue()
-        let historyViewTransitionDisposable = (combineLatest(queue: messageViewQueue,
+        let displaysLocalHistory: Bool
+        switch subject {
+        case nil, .message:
+            displaysLocalHistory = true
+        default:
+            displaysLocalHistory = false
+        }
+        let ghostScheduledEntries: Signal<[MessageHistoryEntry], NoError>
+        if displaysLocalHistory, tag == nil, mode == .bubbles, let peerId = chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat {
+            let location = context.chatLocationInput(for: chatLocation, contextHolder: chatLocationContextHolder)
+            ghostScheduledEntries = context.account.postbox.aroundMessageHistoryViewForLocation(location, anchor: .upperBound, ignoreMessagesInTimestampRange: nil, ignoreMessageIds: Set(), count: 200, trackHoles: false, clipHoles: false, fixedCombinedReadStates: nil, topTaggedMessageIdNamespaces: [], tag: nil, appendMessagesFromTheSameGroup: false, namespaces: .just(Namespaces.Message.allScheduled), orderStatistics: [], additionalData: [])
+            |> map { view, _, _ in
+                return view.entries.filter { $0.message.ghostModeScheduleAttribute != nil }
+            }
+        } else {
+            ghostScheduledEntries = .single([])
+        }
+        let archivedMessages: Signal<[SoftgramArchivedMessage], NoError>
+        if displaysLocalHistory, tag == nil, mode == .bubbles, let peerId = chatLocation.peerId,
+           peerId.namespace != Namespaces.Peer.SecretChat {
+            archivedMessages = context.engine.messages.softgramArchivedMessages(peerId: peerId)
+        } else {
+            archivedMessages = .single([])
+        }
+        let messageDisplaySettings: Signal<(EngineContentSettings, Bool, [MessageHistoryEntry], [SoftgramArchivedMessage]), NoError> = combineLatest(queue: messageViewQueue,
+            contentSettings |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_contentSettings"),
+            SoftgramSettings.featureEnabled(.secondsInMessages),
+            ghostScheduledEntries,
+            archivedMessages
+        )
+        let historyInputs = combineLatest(queue: messageViewQueue,
             historyViewUpdate |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_historyViewUpdate"),
             self.chatPresentationDataPromise.get() |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_chatPresentationData"),
             selectedMessages |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_selectedMessages"),
@@ -2232,7 +2263,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             automaticDownloadNetworkType |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_automaticDownloadNetworkType"),
             preferredStoryHighQuality |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_preferredStoryHighQuality"),
             animatedEmojiAndGiftStickers |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_animatedEmojiAndGiftStickers"),
-            additionalAnimatedEmojiStickers |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_additionalAnimatedEmojiStickers"),
+            additionalAnimatedEmojiStickers |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_additionalAnimatedEmojiStickers")
+        )
+        let interactionInputs = combineLatest(queue: messageViewQueue,
             customChannelDiscussionReadState |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_customChannelDiscussionReadState"),
             customThreadOutgoingReadState |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_customThreadOutgoingReadState"),
             availableReactions |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_availableReactions"),
@@ -2240,7 +2273,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             savedMessageTags |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_savedMessageTags"),
             defaultReaction |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_defaultReaction"),
             accountPeer |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_accountPeer"),
-            accountCountry |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_accountCountry"),
+            accountCountry |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_accountCountry")
+        )
+        let displayInputs = combineLatest(queue: messageViewQueue,
             audioTranscriptionSuggestion |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_audioTranscriptionSuggestion"),
             promises |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_promises"),
             topicAuthorId |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_topicAuthorId"),
@@ -2250,8 +2285,15 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             audioTranscriptionTrial |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_audioTranscriptionTrial"),
             chatThemes |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_chatThemes"),
             deviceContactsNumbers |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_deviceContactsNumbers"),
-            contentSettings |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_contentSettings")
-        ) |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_firstChatHistoryTransition")).startStrict(next: { [weak self] update, chatPresentationData, selectedMessages, updatingMedia, networkType, preferredStoryHighQuality, animatedEmojiAndGiftStickers, additionalAnimatedEmojiStickers, customChannelDiscussionReadState, customThreadOutgoingReadState, availableReactions, availableMessageEffects, savedMessageTags, defaultReaction, accountPeer, accountCountry, suggestAudioTranscription, promises, topicAuthorId, translationState, maxReadStoryId, recommendedChannels, audioTranscriptionTrial, chatThemes, deviceContactsNumbers, contentSettings in
+            messageDisplaySettings
+        )
+        let measuredHistoryViewTransitionInputs = combineLatest(queue: messageViewQueue, historyInputs, interactionInputs, displayInputs)
+        |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_firstChatHistoryTransition")
+        let historyViewTransitionDisposable = measuredHistoryViewTransitionInputs.startStrict(next: { [weak self] historyInputs, interactionInputs, displayInputs in
+            let (update, chatPresentationData, selectedMessages, updatingMedia, networkType, preferredStoryHighQuality, animatedEmojiAndGiftStickers, additionalAnimatedEmojiStickers) = historyInputs
+            let (customChannelDiscussionReadState, customThreadOutgoingReadState, availableReactions, availableMessageEffects, savedMessageTags, defaultReaction, accountPeer, accountCountry) = interactionInputs
+            let (suggestAudioTranscription, promises, topicAuthorId, translationState, maxReadStoryId, recommendedChannels, audioTranscriptionTrial, chatThemes, deviceContactsNumbers, messageDisplaySettings) = displayInputs
+            let (contentSettings, showTimestampSeconds, ghostScheduledEntries, archivedMessages) = messageDisplaySettings
             let (animatedEmojiStickers, premiumGiftStickers, tonGiftStickers) = animatedEmojiAndGiftStickers
             let (historyAppearsCleared, pendingUnpinnedAllMessages, pendingRemovedMessages, currentlyPlayingMessageIdAndType, scrollToMessageId, chatHasBots, allAdMessages) = promises
             
@@ -2497,7 +2539,41 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 
                 let isSuspiciousPeer = (data.cachedData as? CachedUserData)?.isSuspiciousPeer ?? false
                 
-                let associatedData = extractAssociatedData(chatLocation: chatLocation, view: view, automaticDownloadNetworkType: networkType, preferredStoryHighQuality: preferredStoryHighQuality, animatedEmojiStickers: animatedEmojiStickers, additionalAnimatedEmojiStickers: additionalAnimatedEmojiStickers, premiumGiftStickers: premiumGiftStickers, tonGiftStickers: tonGiftStickers, subject: subject, currentlyPlayingMessageId: currentlyPlayingMessageIdAndType?.0, isCopyProtectionEnabled: isCopyProtectionEnabled, availableReactions: availableReactions, availableMessageEffects: availableMessageEffects, savedMessageTags: savedMessageTags, defaultReaction: defaultReaction.0, areStarReactionsEnabled: defaultReaction.1, isPremium: isPremium, alwaysDisplayTranscribeButton: alwaysDisplayTranscribeButton, accountPeer: accountPeer, topicAuthorId: topicAuthorId, hasBots: chatHasBots, translateToLanguage: translateToLanguage?.toLang, maxReadStoryId: maxReadStoryId, recommendedChannels: recommendedChannels, audioTranscriptionTrial: audioTranscriptionTrial, chatThemes: chatThemes, deviceContactsNumbers: deviceContactsNumbers, isInline: !rotated, showSensitiveContent: contentSettings.ignoreContentRestrictionReasons.contains("sensitive"), isSuspiciousPeer: isSuspiciousPeer, accountCountry: accountCountry)
+                let showSensitiveContent: Bool = contentSettings.ignoreContentRestrictionReasons.contains("sensitive")
+                let associatedData: ChatMessageItemAssociatedData = extractAssociatedData(
+                    chatLocation: chatLocation,
+                    view: view,
+                    automaticDownloadNetworkType: networkType,
+                    preferredStoryHighQuality: preferredStoryHighQuality,
+                    showTimestampSeconds: showTimestampSeconds,
+                    animatedEmojiStickers: animatedEmojiStickers,
+                    additionalAnimatedEmojiStickers: additionalAnimatedEmojiStickers,
+                    premiumGiftStickers: premiumGiftStickers,
+                    tonGiftStickers: tonGiftStickers,
+                    subject: subject,
+                    currentlyPlayingMessageId: currentlyPlayingMessageIdAndType?.0,
+                    isCopyProtectionEnabled: isCopyProtectionEnabled,
+                    availableReactions: availableReactions,
+                    availableMessageEffects: availableMessageEffects,
+                    savedMessageTags: savedMessageTags,
+                    defaultReaction: defaultReaction.0,
+                    areStarReactionsEnabled: defaultReaction.1,
+                    isPremium: isPremium,
+                    alwaysDisplayTranscribeButton: alwaysDisplayTranscribeButton,
+                    accountPeer: accountPeer,
+                    topicAuthorId: topicAuthorId,
+                    hasBots: chatHasBots,
+                    translateToLanguage: translateToLanguage?.toLang,
+                    maxReadStoryId: maxReadStoryId,
+                    recommendedChannels: recommendedChannels,
+                    audioTranscriptionTrial: audioTranscriptionTrial,
+                    chatThemes: chatThemes,
+                    deviceContactsNumbers: deviceContactsNumbers,
+                    isInline: !rotated,
+                    showSensitiveContent: showSensitiveContent,
+                    isSuspiciousPeer: isSuspiciousPeer,
+                    accountCountry: accountCountry
+                )
                 
                 var includeEmbeddedSavedChatInfo = false
                 if case let .replyThread(message) = chatLocation, message.peerId == context.account.peerId, !rotated {
@@ -2557,6 +2633,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     location: chatLocation,
                     subject: subject,
                     view: view,
+                    ghostScheduledEntries: ghostScheduledEntries,
+                    archivedMessages: archivedMessages,
                     includeUnreadEntry: mode == .bubbles,
                     includeEmptyEntry: mode == .bubbles && tag == nil,
                     includeChatInfoEntry: mode == .bubbles,
@@ -2799,8 +2877,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 }
                 
                 var forceUpdateAll = false
-                if let previous = previous, previous.associatedData.isPremium != processedView.associatedData.isPremium {
-                    forceUpdateAll = true
+                if let previous {
+                    let premiumChanged = previous.associatedData.isPremium != associatedData.isPremium
+                    let timestampSecondsChanged = previous.associatedData.showTimestampSeconds != associatedData.showTimestampSeconds
+                    forceUpdateAll = premiumChanged || timestampSecondsChanged
                 }
                 
                 var keyboardButtonsMessage = view.topTaggedMessages.first
@@ -2949,11 +3029,12 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 let previousTheme = strongSelf.currentPresentationData.theme
                 let previousStrings = strongSelf.currentPresentationData.strings
                 let previousWallpaper = strongSelf.currentPresentationData.theme.wallpaper
+                let previouslyHidBubbleTails = strongSelf.currentPresentationData.chatBubbleCorners.hideTails
                 let previousAnimatedEmojiScale = strongSelf.currentPresentationData.animatedEmojiScale
                 
                 let animatedEmojiConfig = ChatHistoryAnimatedEmojiConfiguration.with(appConfiguration: appConfiguration)
                 
-                if !didSetPresentationData || previousTheme !== presentationData.theme || previousStrings !== presentationData.strings || previousWallpaper != presentationData.chatWallpaper || previousAnimatedEmojiScale != animatedEmojiConfig.scale {
+                if !didSetPresentationData || previousTheme !== presentationData.theme || previousStrings !== presentationData.strings || previousWallpaper != presentationData.chatWallpaper || previousAnimatedEmojiScale != animatedEmojiConfig.scale || presentationData.chatBubbleCorners.hideTails != previouslyHidBubbleTails {
                     didSetPresentationData = true
                     
                     let themeData = ChatPresentationThemeData(theme: presentationData.theme, wallpaper: presentationData.chatWallpaper)
@@ -3484,6 +3565,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     
                     switch historyView.filteredEntries[i] {
                     case let .MessageEntry(message, _, _, _, _, _):
+                        if message.id.namespace == Namespaces.Message.SoftgramArchived {
+                            continue
+                        }
                         if let author = message.author as? TelegramUser {
                             peerIdsWithRefreshStories.append(author.id)
                         }
@@ -4443,7 +4527,12 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         var rows: [ChatHistoryVisibleReadRow] = []
         self.forEachVisibleMessageItemNode { itemNode in
             if let item = itemNode.item, let itemFrame = self.listView.itemNodeFrame(itemNode) {
-                rows.append(ChatHistoryVisibleReadRow(frame: itemFrame, messages: item.content.map { $0.0.index }))
+                let indices: [MessageIndex] = item.content.compactMap { message, _ in
+                    message.id.namespace == Namespaces.Message.SoftgramArchived ? nil : message.index
+                }
+                if !indices.isEmpty {
+                    rows.append(ChatHistoryVisibleReadRow(frame: itemFrame, messages: indices))
+                }
             }
         }
         if let maxMessage = chatHistoryMaxVisibleReadIndex(rows: rows, topInset: self.insets.top, lastMessageId: lastMessageId, isThread: self.chatLocation.threadId != nil) {

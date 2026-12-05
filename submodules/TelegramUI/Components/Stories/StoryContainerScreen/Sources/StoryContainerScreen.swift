@@ -2340,6 +2340,9 @@ public class StoryContainerScreen: ViewControllerComponentContainer, KeyShortcut
     private let context: AccountContext
     private var didAnimateIn: Bool = false
     private var isDismissed: Bool = false
+    private var isInPictureInPicture: Bool = false
+    private var ghostModeSession: SoftgramSettings.StoryGhostModeSession?
+    private let ghostModeNavigationDisposable = MetaDisposable()
     
     private let focusedItemPromise = Promise<EngineStoryId?>()
     public var focusedItem: Signal<EngineStoryId?, NoError> {
@@ -2379,8 +2382,28 @@ public class StoryContainerScreen: ViewControllerComponentContainer, KeyShortcut
     }
     
     deinit {
+        self.ghostModeNavigationDisposable.dispose()
         self.context.sharedContext.hasPreloadBlockingContent.set(.single(false))
         self.focusedItemPromise.set(.single(nil))
+    }
+
+    func attachGhostModeSession(_ session: SoftgramSettings.StoryGhostModeSession) {
+        guard let navigationController = self.navigationController as? NavigationController,
+              navigationController.viewControllers.contains(where: { $0 === self }) else {
+            return
+        }
+        self.ghostModeSession = session
+        self.ghostModeNavigationDisposable.set(navigationController.viewControllersSignal.start(next: { [weak self] controllers in
+            guard let self, !self.isInPictureInPicture, !controllers.contains(where: { $0 === self }) else {
+                return
+            }
+            self.endGhostModeSession()
+        }))
+    }
+
+    func endGhostModeSession() {
+        self.ghostModeNavigationDisposable.set(nil)
+        self.ghostModeSession = nil
     }
     
     override public func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
@@ -2487,6 +2510,7 @@ public class StoryContainerScreen: ViewControllerComponentContainer, KeyShortcut
     func dismissForPictureInPicture() {
         if !self.isDismissed {
             self.isDismissed = true
+            self.isInPictureInPicture = true
             self.didAnimateIn = false
             
             /*if let componentView = self.node.hostView.componentView as? StoryContainerScreenComponent.View {
@@ -2505,6 +2529,7 @@ public class StoryContainerScreen: ViewControllerComponentContainer, KeyShortcut
     func restoreForPictureInPicture(navigationController: NavigationController, completion: @escaping () -> Void) {
         if self.isDismissed {
             self.isDismissed = false
+            self.isInPictureInPicture = false
             
             navigationController.pushViewController(self, animated: false, completion: completion)
             

@@ -12,11 +12,78 @@ import NavigationBarComponent
 /// The chat list's header: the generic navigation bar row (`NavigationBarComponent`) plus what only the chat
 /// list has: the story list, the chat-list title (network status, lock, emoji status) and the proxy button.
 public final class ChatListHeaderComponent: Component {
+    private static let ghostModeImage = makeGhostModeImage(enabled: false)
+    private static let activeGhostModeImage = makeGhostModeImage(enabled: true)
+
+    private static func makeGhostModeImage(enabled: Bool) -> UIImage {
+        let size = CGSize(width: enabled ? 36 : 24, height: enabled ? 36 : 24)
+        let image = UIGraphicsImageRenderer(size: size).image { renderer in
+            let context = renderer.cgContext
+            if enabled {
+                UIColor.systemBlue.setFill()
+                context.fillEllipse(in: CGRect(origin: .zero, size: size))
+                context.translateBy(x: 6, y: 6)
+            }
+            (enabled ? UIColor.white : UIColor.black).setStroke()
+            context.setLineWidth(1.7)
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.move(to: CGPoint(x: 3, y: 12))
+            context.addLine(to: CGPoint(x: 21, y: 12))
+            context.move(to: CGPoint(x: 6, y: 12))
+            context.addLine(to: CGPoint(x: 8, y: 5))
+            context.addQuadCurve(to: CGPoint(x: 12, y: 6), control: CGPoint(x: 9, y: 4))
+            context.addQuadCurve(to: CGPoint(x: 16, y: 5), control: CGPoint(x: 15, y: 4))
+            context.addLine(to: CGPoint(x: 18, y: 12))
+            context.move(to: CGPoint(x: 10, y: 17))
+            context.addLine(to: CGPoint(x: 14, y: 17))
+            context.strokePath()
+            context.strokeEllipse(in: CGRect(x: 4, y: 15, width: 6, height: 5))
+            context.strokeEllipse(in: CGRect(x: 14, y: 15, width: 6, height: 5))
+        }
+        return image.withRenderingMode(enabled ? .alwaysOriginal : .alwaysTemplate)
+    }
+
+    public static func ghostModeButton(enabled: Bool) -> NavigationBarComponent.Button {
+        return NavigationBarComponent.Button(
+            id: "ghostMode",
+            content: .image(enabled ? activeGhostModeImage : ghostModeImage),
+            joinsLeadingCapsule: true,
+            staysInRow: true,
+            action: { _ in
+                SoftgramSettings.setGhostModeOption(.enabled, enabled: !SoftgramSettings.currentGhostMode.contains(.enabled))
+            },
+            accessibilityValue: enabled ? "On" : "Off",
+            accessibilityLabel: "Ghost Mode"
+        )
+    }
+
+    public static func proxyButton(theme: PresentationTheme, strings: PresentationStrings, status: ChatTitleProxyStatus, action: @escaping () -> Void) -> NavigationBarComponent.Button {
+        let accessibilityValue: String
+        switch status {
+        case .connecting:
+            accessibilityValue = strings.SocksProxySetup_ProxyStatusConnecting
+        case .connected:
+            accessibilityValue = strings.SocksProxySetup_ProxyStatusConnected
+        case .available:
+            accessibilityValue = strings.SocksProxySetup_TypeNone
+        }
+        return NavigationBarComponent.Button(
+            id: "proxy",
+            content: .custom(AnyComponent(ChatListProxyButtonComponent(theme: theme, status: status))),
+            staysInRow: true,
+            action: { _ in action() },
+            accessibilityValue: accessibilityValue,
+            accessibilityLabel: strings.SocksProxySetup_Title
+        )
+    }
+
     public final class Content: Equatable {
         public let title: String
         public let titleComponent: AnyComponent<Empty>?
         public let chatListTitle: NetworkStatusTitle?
         public let leftButton: NavigationBarComponent.Button?
+        public let additionalLeftButton: NavigationBarComponent.Button?
         public let rightButtons: [NavigationBarComponent.Button]
         public let backPressed: (() -> Void)?
         /// iPhone Duo: the buttons' column behavior and VoiceOver titles, by button id.
@@ -27,6 +94,7 @@ public final class ChatListHeaderComponent: Component {
             titleComponent: AnyComponent<Empty>?,
             chatListTitle: NetworkStatusTitle?,
             leftButton: NavigationBarComponent.Button?,
+            additionalLeftButton: NavigationBarComponent.Button? = nil,
             rightButtons: [NavigationBarComponent.Button],
             backPressed: (() -> Void)?,
             overflowInfo: [AnyHashable: NavigationBarComponent.OverflowInfo] = [:]
@@ -35,6 +103,7 @@ public final class ChatListHeaderComponent: Component {
             self.titleComponent = titleComponent
             self.chatListTitle = chatListTitle
             self.leftButton = leftButton
+            self.additionalLeftButton = additionalLeftButton
             self.rightButtons = rightButtons
             self.backPressed = backPressed
             self.overflowInfo = overflowInfo
@@ -50,7 +119,7 @@ public final class ChatListHeaderComponent: Component {
             if lhs.chatListTitle != rhs.chatListTitle {
                 return false
             }
-            if lhs.leftButton != rhs.leftButton {
+            if lhs.leftButton != rhs.leftButton || lhs.additionalLeftButton != rhs.additionalLeftButton {
                 return false
             }
             if lhs.rightButtons != rhs.rightButtons {
@@ -231,7 +300,6 @@ public final class ChatListHeaderComponent: Component {
         private var storyPeerList: ComponentView<Empty>?
         public var storyPeerAction: ((EnginePeer?) -> Void)?
         public var storyContextPeerAction: ((ContextExtractedContentContainingNode, ContextGesture?, EnginePeer) -> Void)?
-        public var storyComposeAction: ((CGFloat) -> Void)?
 
         private var navigationBarView: NavigationBarComponent.View? {
             return self.navigationBar.view as? NavigationBarComponent.View
@@ -273,6 +341,10 @@ public final class ChatListHeaderComponent: Component {
         /// (`ChatListNavigationBar`) adds it to its hierarchy and sets its frame. Nil before the first update.
         public var sideColumnView: UIView? {
             return self.navigationBarView?.sideColumnView
+        }
+
+        public var proxyButtonView: UIView? {
+            return self.navigationBarView?.leftButtonView(id: "proxy")
         }
 
         public var rightButtonViews: [AnyHashable: UIView] {
@@ -390,6 +462,7 @@ public final class ChatListHeaderComponent: Component {
                 title: title,
                 back: (isSecondary || content.backPressed != nil) ? .back : nil,
                 leftButton: content.leftButton.map(applyOverflowInfo),
+                additionalLeftButton: content.additionalLeftButton,
                 rightButtons: content.rightButtons.map(applyOverflowInfo),
                 backPressed: content.backPressed ?? {}
             )
@@ -527,12 +600,6 @@ public final class ChatListHeaderComponent: Component {
                                 return
                             }
                             self.component?.toggleIsLocked()
-                        },
-                        composeAction: { [weak self] offset in
-                            guard let self else {
-                                return
-                            }
-                            self.storyComposeAction?(offset)
                         }
                     )),
                     environment: {},

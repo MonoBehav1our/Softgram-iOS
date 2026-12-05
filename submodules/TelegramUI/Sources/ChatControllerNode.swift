@@ -4211,6 +4211,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             self.onLayoutCompletions.append(completion)
             
             let themeUpdated = presentationReadyUpdated || (self.chatPresentationInterfaceState.theme !== chatPresentationInterfaceState.theme)
+            let bubbleTailsUpdated = self.chatPresentationInterfaceState.bubbleCorners.hideTails != chatPresentationInterfaceState.bubbleCorners.hideTails
             
             if self.ownsBackgroundNode {
                 self.backgroundNode.update(wallpaper: chatPresentationInterfaceState.chatWallpaper, starGift: chatPresentationInterfaceState.theme.starGift, animated: true)
@@ -4259,10 +4260,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                                 
                 self.updatePlainInputSeparator(transition: .immediate)
 
-                if self.ownsBackgroundNode {
-                    self.backgroundNode.updateBubbleTheme(bubbleTheme: chatPresentationInterfaceState.theme, bubbleCorners: chatPresentationInterfaceState.bubbleCorners)
-                }
                 self.loadingNode.updatePresentation(context: self.context, theme: chatPresentationInterfaceState.theme, chatWallpaper: chatPresentationInterfaceState.chatWallpaper)
+            }
+            if self.ownsBackgroundNode && (themeUpdated || bubbleTailsUpdated) {
+                self.backgroundNode.updateBubbleTheme(bubbleTheme: chatPresentationInterfaceState.theme, bubbleCorners: chatPresentationInterfaceState.bubbleCorners)
             }
             
             let keepSendButtonEnabled = chatPresentationInterfaceState.interfaceState.forwardMessageIds != nil || chatPresentationInterfaceState.interfaceState.editMessage != nil
@@ -5951,8 +5952,13 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                         }
                     }
                     
+                    let submittedText = (self.inputPanelNode as? ChatTextInputPanelNode)?.text
+                    let preserveNewDraft = scheduleTime == nil && SoftgramSettings.currentGhostMode.contains([.enabled, .delayedSend])
                     self.setupSendActionOnViewUpdate({ [weak self] in
                         guard let self, let textInputPanelNode = self.inputPanelNode as? ChatTextInputPanelNode else {
+                            return
+                        }
+                        if preserveNewDraft, let submittedText, textInputPanelNode.text != submittedText {
                             return
                         }
                         self.collapseInput()

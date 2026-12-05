@@ -60,7 +60,6 @@ public final class StoryPeerListComponent: Component {
     public let contextPeerAction: (ContextExtractedContentContainingNode, ContextGesture?, EnginePeer) -> Void
     public let openStatusSetup: (UIView) -> Void
     public let lockAction: () -> Void
-    public let composeAction: (CGFloat) -> Void
     
     public init(
         externalState: ExternalState,
@@ -83,8 +82,7 @@ public final class StoryPeerListComponent: Component {
         peerAction: @escaping (EnginePeer?) -> Void,
         contextPeerAction: @escaping (ContextExtractedContentContainingNode, ContextGesture?, EnginePeer) -> Void,
         openStatusSetup: @escaping (UIView) -> Void,
-        lockAction: @escaping () -> Void,
-        composeAction: @escaping (CGFloat) -> Void
+        lockAction: @escaping () -> Void
     ) {
         self.externalState = externalState
         self.context = context
@@ -107,7 +105,6 @@ public final class StoryPeerListComponent: Component {
         self.contextPeerAction = contextPeerAction
         self.openStatusSetup = openStatusSetup
         self.lockAction = lockAction
-        self.composeAction = composeAction
     }
     
     public static func ==(lhs: StoryPeerListComponent, rhs: StoryPeerListComponent) -> Bool {
@@ -387,7 +384,6 @@ public final class StoryPeerListComponent: Component {
         
         private var sharedBlurEffect: NSObject?
         
-        private var willComposeOnRelease = false
         
         public override init(frame: CGRect) {
             self.collapsedButton = HighlightableButton()
@@ -643,58 +639,9 @@ public final class StoryPeerListComponent: Component {
         public func scrollViewDidScroll(_ scrollView: UIScrollView) {
             if !self.ignoreScrolling {
                 self.updateScrolling(transition: .immediate)
-                
-                let willComposeOnRelease = scrollView.contentOffset.x <= -70.0
-                if self.willComposeOnRelease != willComposeOnRelease {
-                    self.willComposeOnRelease = willComposeOnRelease
-                    
-                    if willComposeOnRelease {
-                        HapticFeedback().tap()
-                    } else {
-                        HapticFeedback().impact(.veryLight)
-                    }
-                }
-                
-                if scrollView.isScrollEnabled && scrollView.isTracking, scrollView.contentOffset.x <= -85.0 {
-                    scrollView.isScrollEnabled = false
-                    scrollView.panGestureRecognizer.isEnabled = false
-                    scrollView.panGestureRecognizer.isEnabled = true
-                    scrollView.contentOffset = CGPoint(x: -85.0, y: 0.0)
-                    
-                    self.willComposeOnRelease = false
-                    Queue.mainQueue().after(0.5) {
-                        scrollView.isScrollEnabled = true
-                        scrollView.contentOffset = .zero
-                    }
-                    if let component = self.component {
-                        HapticFeedback().tap()
-                        component.composeAction(abs(scrollView.contentOffset.x))
-                    }
-                }
             }
         }
-                
-        public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-            if !self.ignoreScrolling {
-                if scrollView.isScrollEnabled && scrollView.contentOffset.x <= -70.0 {
-                    scrollView.isScrollEnabled = false
-                    scrollView.panGestureRecognizer.isEnabled = false
-                    scrollView.panGestureRecognizer.isEnabled = true
-                    scrollView.contentOffset = CGPoint(x: max(-85.0, scrollView.contentOffset.x), y: 0.0)
-                    
-                    self.willComposeOnRelease = false
-                    Queue.mainQueue().after(0.5) {
-                        scrollView.isScrollEnabled = true
-                        scrollView.contentOffset = .zero
-                    }
-                    if let component = self.component {
-                        HapticFeedback().tap()
-                        component.composeAction(abs(scrollView.contentOffset.x))
-                    }
-                }
-            }
-        }
-        
+
         public func openEmojiStatusSetup() {
             guard let component = self.component, let titleIconView = self.titleIconView?.view else {
                 return
@@ -1258,11 +1205,6 @@ public final class StoryPeerListComponent: Component {
                 totalCount = itemSet.storyCount
                 unseenCount = itemSet.unseenCount
                 
-                var composeContentOffset: CGFloat?
-                if peer.id == component.context.account.peerId && collapsedState.sideAlphaFraction == 1.0 && self.scrollView.contentOffset.x < 0.0 {
-                    composeContentOffset = self.scrollView.contentOffset.x * -1.0
-                }
-                
                 let _ = visibleItem.view.update(
                     transition: itemTransition,
                     component: AnyComponent(StoryPeerListItemComponent(
@@ -1282,7 +1224,7 @@ public final class StoryPeerListComponent: Component {
                         expandEffectFraction: collapsedState.expandEffectFraction,
                         leftNeighborDistance: leftNeighborDistance,
                         rightNeighborDistance: rightNeighborDistance,
-                        composeContentOffset: composeContentOffset,
+                        composeContentOffset: nil,
                         action: component.peerAction,
                         contextGesture: component.contextPeerAction
                     )),

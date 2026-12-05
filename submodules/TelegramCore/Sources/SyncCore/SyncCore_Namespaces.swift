@@ -14,6 +14,8 @@ public struct Namespaces {
         public static let EphemeralAnchored: Int32 = 8
         public static let WelcomeMessageCloud: Int32 = 9
         public static let WelcomeMessageLocal: Int32 = 10
+        /// Identifies locally rendered archive rows. Never registered as a Postbox history namespace.
+        public static let SoftgramArchived: Int32 = 11
         
         public static let allScheduled: Set<Int32> = Set([Namespaces.Message.ScheduledCloud, Namespaces.Message.ScheduledLocal])
         public static let allQuickReply: Set<Int32> = Set([Namespaces.Message.QuickReplyCloud, Namespaces.Message.QuickReplyLocal])

@@ -30,6 +30,14 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     public let location: ChatListControllerLocation
     public let previewing: Bool
     public let isSideList: Bool
+
+    var showsInlineSearch: Bool {
+        return self.location != .chatList(groupId: .root) || self.isSideList || self.previewing
+    }
+
+    var searchScrollHeight: CGFloat {
+        return self.showsInlineSearch ? ChatListV2HeaderMetrics.searchFold : 0.0
+    }
     private let controlsHistoryPreload: Bool
 
     public var interceptPeerSelection: ((EnginePeer.Id, Int64?, EngineMessage.Id?) -> Bool)?
@@ -87,8 +95,6 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
 
     // Stories (`ChatListV2ScreenStories.swift`).
     var storyPostingAvailability: StoriesConfiguration.PostingAvailability = .disabled
-    /// The story camera following the pager's drag (`storyCameraPanGestureChanged`).
-    var storyCameraTransitionInCoordinator: StoryCameraTransitionInCoordinator?
     var storyCameraTooltip: TooltipScreen?
     var currentTooltipUpdateTimer: Foundation.Timer?
     var displayedStoriesTooltip = false
@@ -279,11 +285,11 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
                 self.deactivateSearch(animated: true)
                 return
             }
-            if case let .known(offset)? = componentView.currentOffset, offset <= ChatListV2HeaderMetrics.searchFold + 1.0, self.inlineData != nil {
+            if case let .known(offset)? = componentView.currentOffset, offset <= self.searchScrollHeight + 1.0, self.inlineData != nil {
                 self.setInlineChatList(location: nil, animated: true)
                 return
             }
-            if case let .known(offset)? = componentView.currentOffset, offset <= ChatListV2HeaderMetrics.searchFold + 1.0, let first = self.shared.folders?.order.first, first != self.shared.selectedFolder {
+            if case let .known(offset)? = componentView.currentOffset, offset <= self.searchScrollHeight + 1.0, let first = self.shared.folders?.order.first, first != self.shared.selectedFolder {
                 self.selectTab(id: first.tabEntryId)
                 return
             }
@@ -492,6 +498,9 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
         // With the inline forum open its own header shows Done (its model follows the forum's edit state; CLC:3458).
         if self.inlineData != nil {
         } else if case .chatList(.root) = self.location {
+            self.headerModel?.ghostModeButton = nil
+            self.headerModel?.rightButton = nil
+            self.headerModel?.storyButton = nil
             self.headerModel?.leftButton = NavigationBarComponent.Button(id: "done", content: .text(title: self.presentationData.strings.Common_Done, isBold: true), action: { [weak self] _ in
                 self?.donePressed()
             })

@@ -6,19 +6,31 @@ public let scheduleWhenOnlineTimestamp: Int32 = 0x7ffffffe
 public class OutgoingScheduleInfoMessageAttribute: MessageAttribute {
     public let scheduleTime: Int32
     public let repeatPeriod: Int32?
+    let isGhostModeSchedule: Bool
     
     public init(scheduleTime: Int32, repeatPeriod: Int32?) {
         self.scheduleTime = scheduleTime
         self.repeatPeriod = repeatPeriod
+        self.isGhostModeSchedule = false
+    }
+
+    init(ghostModeScheduleTime scheduleTime: Int32) {
+        self.scheduleTime = scheduleTime
+        self.repeatPeriod = nil
+        self.isGhostModeSchedule = true
     }
     
     required public init(decoder: PostboxDecoder) {
         self.scheduleTime = decoder.decodeInt32ForKey("t", orElse: 0)
         self.repeatPeriod = decoder.decodeOptionalInt32ForKey("rp")
+        self.isGhostModeSchedule = decoder.decodeBoolForKey("gs", orElse: false)
     }
     
     public func encode(_ encoder: PostboxEncoder) {
         encoder.encodeInt32(self.scheduleTime, forKey: "t")
+        if self.isGhostModeSchedule {
+            encoder.encodeBool(true, forKey: "gs")
+        }
         if let repeatPeriod = self.repeatPeriod {
             encoder.encodeInt32(repeatPeriod, forKey: "rp")
         } else {
@@ -36,6 +48,10 @@ public class OutgoingScheduleInfoMessageAttribute: MessageAttribute {
 }
 
 public extension Message {
+    var ghostModeScheduleAttribute: OutgoingScheduleInfoMessageAttribute? {
+        return self.attributes.compactMap { $0 as? OutgoingScheduleInfoMessageAttribute }.first { $0.isGhostModeSchedule }
+    }
+
     var scheduleTime: Int32? {
         for attribute in self.attributes {
             if let attribute = attribute as? OutgoingScheduleInfoMessageAttribute {

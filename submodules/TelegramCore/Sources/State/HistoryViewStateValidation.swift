@@ -977,6 +977,7 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
                                     
                                     transaction.updateMessage(id, update: { currentMessage in
                                         if updatedTimestamp != timestamp {
+                                            softgramArchivePreviousVersion(transaction: transaction, previous: currentMessage, replacement: message)
                                             var updatedLocalTags = message.localTags
                                             if currentMessage.localTags.contains(.OutgoingLiveLocation) {
                                                 updatedLocalTags.insert(.OutgoingLiveLocation)
@@ -1015,6 +1016,9 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
                         // A tagged view's left-out posts are untagged only when the confirmation finds them gone or no
                         // longer tagged, below (M5b's decision 0, V-1: they were all untagged here, confirmed or not).
                     
+                        if tag == nil {
+                            softgramArchiveReceivedDeletions(transaction: transaction, ids: removedMessageIds.filter { !validMessageIds.contains($0) })
+                        }
                         for id in removedMessageIds {
                             if !validMessageIds.contains(id) {
                                 if let tag = tag {
@@ -1212,6 +1216,7 @@ private func validateReplyThreadBatch(postbox: Postbox, network: Network, transa
                                 
                                 transaction.updateMessage(id, update: { currentMessage in
                                     if updatedTimestamp != timestamp {
+                                        softgramArchivePreviousVersion(transaction: transaction, previous: currentMessage, replacement: message)
                                         var updatedLocalTags = message.localTags
                                         if currentMessage.localTags.contains(.OutgoingLiveLocation) {
                                             updatedLocalTags.insert(.OutgoingLiveLocation)
@@ -1247,11 +1252,11 @@ private func validateReplyThreadBatch(postbox: Postbox, network: Network, transa
                         }
                     }
                 
-                    for id in removedMessageIds {
-                        if !validMessageIds.contains(id) {
-                            _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
-                            Logger.shared.log("HistoryValidation", "deleting thread message \(id) in \(id.peerId)")
-                        }
+                    let deletedIds = removedMessageIds.filter { !validMessageIds.contains($0) }
+                    softgramArchiveReceivedDeletions(transaction: transaction, ids: deletedIds)
+                    for id in deletedIds {
+                        _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
+                        Logger.shared.log("HistoryValidation", "deleting thread message \(id) in \(id.peerId)")
                     }
                 }
             }
@@ -1453,6 +1458,7 @@ private func syncCoreHistoryValidationStoreAnswer(transaction: Transaction, stor
         }
         transaction.updateMessage(id, update: { currentMessage in
             if updatedTimestamp != timestamp {
+                softgramArchivePreviousVersion(transaction: transaction, previous: currentMessage, replacement: message)
                 var updatedLocalTags = message.localTags
                 if currentMessage.localTags.contains(.OutgoingLiveLocation) {
                     updatedLocalTags.insert(.OutgoingLiveLocation)
@@ -1702,7 +1708,9 @@ extension AccountStateManager.Impl {
                     syncCoreHistoryValidationStamp(transaction: transaction, id: id, pts: pts, removingTag: nil)
                 }
             }
-            for id in box.absent where !box.answerIds.contains(id) && transaction.messageExists(id: id) {
+            let deletedIds = box.absent.filter { !box.answerIds.contains($0) && transaction.messageExists(id: $0) }
+            softgramArchiveReceivedDeletions(transaction: transaction, ids: deletedIds)
+            for id in deletedIds {
                 // The server no longer has it, whatever the view's tag (I-1: untagging it kept a ghost, stamped).
                 _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
                 Logger.shared.log("HistoryValidation", "deleting message \(id) in \(id.peerId)")

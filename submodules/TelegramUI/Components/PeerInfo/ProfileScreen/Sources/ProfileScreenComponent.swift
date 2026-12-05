@@ -64,8 +64,9 @@ final class ProfileScreenComponent: Component {
     let storyState: PeerExpiringStoryListContext.State?
     /// The initial data's mark files (`ProfileScreenInitialData.markFiles`): the header keeps them for its first layout.
     let markFiles: [Int64: TelegramMediaFile]
+    let softgramMetadata: SoftgramProfileMetadata
 
-    init(context: AccountContext, peerId: EnginePeer.Id, isOpenedFromChat: Bool, data: PeerInfoScreenData?, presentationData: PresentationData, isContactForced: Bool, reaction: ProfileReactionState?, callEntries: [ProfileCallEntry], accountIsFromUS: Bool, translationSettings: TranslationSettings, storyListContext: PeerExpiringStoryListContext?, storyState: PeerExpiringStoryListContext.State?, markFiles: [Int64: TelegramMediaFile] = [:]) {
+    init(context: AccountContext, peerId: EnginePeer.Id, isOpenedFromChat: Bool, data: PeerInfoScreenData?, presentationData: PresentationData, isContactForced: Bool, reaction: ProfileReactionState?, callEntries: [ProfileCallEntry], accountIsFromUS: Bool, translationSettings: TranslationSettings, storyListContext: PeerExpiringStoryListContext?, storyState: PeerExpiringStoryListContext.State?, markFiles: [Int64: TelegramMediaFile] = [:], softgramMetadata: SoftgramProfileMetadata) {
         self.context = context
         self.peerId = peerId
         self.isOpenedFromChat = isOpenedFromChat
@@ -79,6 +80,7 @@ final class ProfileScreenComponent: Component {
         self.storyListContext = storyListContext
         self.storyState = storyState
         self.markFiles = markFiles
+        self.softgramMetadata = softgramMetadata
     }
 
     static func ==(lhs: ProfileScreenComponent, rhs: ProfileScreenComponent) -> Bool {
@@ -92,6 +94,9 @@ final class ProfileScreenComponent: Component {
             return false
         }
         if lhs.data !== rhs.data {
+            return false
+        }
+        if lhs.softgramMetadata != rhs.softgramMetadata {
             return false
         }
         if lhs.presentationData !== rhs.presentationData {
@@ -1358,7 +1363,16 @@ final class ProfileScreenComponent: Component {
                 }
                 // The rows' text is built in the sentinel colours, the same in both looks; the cards draw it in `cardColors`
                 // as layers whose colours animate on the look switch (`ProfileInfoRowView.tinted`).
-                let infoRows = ProfileScreenComponent.infoRows(content.infoRows, rowContext: snapshot.rowContext, textContext: textContext, strings: environment.strings, colors: .textSentinels)
+                var infoRows = ProfileScreenComponent.infoRows(content.infoRows, rowContext: snapshot.rowContext, textContext: textContext, strings: environment.strings, colors: .textSentinels)
+                for metadata in component.softgramMetadata.rows(data: component.data, context: component.context, strings: environment.strings) {
+                    let row = ProfileInfoCardView.Row(
+                        id: metadata.id,
+                        label: metadata.label,
+                        value: NSAttributedString(string: metadata.value, attributes: ProfileInfoCardView.valueAttributes(color: ProfileInfoCardView.Colors.textSentinels.value)),
+                        accessibilityLabel: "\(metadata.label), \(metadata.value)"
+                    )
+                    infoRows.append((row, ProfileRowInteraction(tap: .none, menu: [])))
+                }
                 var infoInteractions = Dictionary(infoRows.map { ($0.row.id, $0.interaction) }, uniquingKeysWith: { first, _ in first })
                 let infoRowHeights = self.infoCardView.measure(rows: infoRows.map(\.row), width: cardWidth, context: component.context, theme: theme, colors: cardColors, transition: transition)
                 let encryptionKeyImage = component.data?.encryptionKeyFingerprint.flatMap { secretChatKeyImage($0, size: CGSize(width: 24.0, height: 24.0)) }

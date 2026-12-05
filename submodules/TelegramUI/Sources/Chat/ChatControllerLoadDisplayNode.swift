@@ -907,6 +907,8 @@ extension ChatControllerImpl {
             guard let self else {
                 return
             }
+            let token = UUID()
+            self.layoutActionOnViewTransitionToken = token
             self.layoutActionOnViewTransitionAction = f
             
             if !enableSendAnimationV2 {
@@ -915,9 +917,14 @@ extension ChatControllerImpl {
                 self.chatDisplayNode.historyNode.pinToTopStableId = nil
             }
             self.chatDisplayNode.historyNode.layoutActionOnViewTransition = ({ [weak self] transition in
+                guard let self, self.layoutActionOnViewTransitionToken == token else {
+                    return (transition, nil)
+                }
+                self.layoutActionOnViewTransitionAction = nil
+                self.layoutActionOnViewTransitionToken = nil
                 f()
-                if let strongSelf = self, let validLayout = strongSelf.validLayout {
-                    strongSelf.layoutActionOnViewTransitionAction = nil
+                if let validLayout = self.validLayout {
+                    let strongSelf = self
                     
                     var mappedTransition: (ChatHistoryListViewTransition, ListViewUpdateSizeAndInsets?)?
                     
@@ -1059,6 +1066,10 @@ extension ChatControllerImpl {
                 
                 let effectiveSilentPosting = silentPosting ?? strongSelf.presentationInterfaceState.interfaceState.silentPosting
                 let transformedMessages = strongSelf.transformEnqueueMessages(messages, silentPosting: effectiveSilentPosting, scheduleTime: scheduleTime, repeatPeriod: repeatPeriod, postpone: postpone)
+                let pendingSendActionToken = strongSelf.layoutActionOnViewTransitionToken
+                let hasAutomaticScheduleCandidate = transformedMessages.contains { message in
+                    !message.attributes.contains { $0 is OutgoingScheduleInfoMessageAttribute }
+                }
                 
                 var forwardedMessages: [[EnqueueMessage]] = []
                 var forwardSourcePeerIds = Set<EnginePeer.Id>()
@@ -1137,11 +1148,9 @@ extension ChatControllerImpl {
                         } else {
                             strongSelf.chatDisplayNode.historyNode.scrollToEndOfHistory()
                             
-                            if shouldOpenScheduledMessages {
-                                if let layoutActionOnViewTransitionAction = strongSelf.layoutActionOnViewTransitionAction {
-                                    strongSelf.layoutActionOnViewTransitionAction = nil
-                                    layoutActionOnViewTransitionAction()
-                                }
+                            let acceptedAutomaticSchedule = hasAutomaticScheduleCandidate && messageIds.contains { $0?.namespace == Namespaces.Message.ScheduledLocal }
+                            if shouldOpenScheduledMessages || acceptedAutomaticSchedule {
+                                strongSelf.finishSendActionOnEnqueue(token: pendingSendActionToken)
                             }
                         }
                     })

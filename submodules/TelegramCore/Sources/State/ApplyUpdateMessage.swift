@@ -164,6 +164,22 @@ func applyMediaResourceChanges(from: RichTextMessageAttribute, to: RichTextMessa
     applyMediaResourceChanges(from: from.instantPage.blocks, fromMedia: from.instantPage.rawMedia, to: to.instantPage.blocks, toMedia: to.instantPage.rawMedia, postbox: postbox, force: force, skipPreviews: skipPreviews)
 }
 
+private func preserveGhostModeSchedule(_ attributes: [MessageAttribute], from message: Message, scheduledTimestamp: Int32) -> [MessageAttribute] {
+    guard message.ghostModeScheduleAttribute != nil else {
+        return attributes
+    }
+    return attributes.filter { !($0 is OutgoingScheduleInfoMessageAttribute) } + [OutgoingScheduleInfoMessageAttribute(ghostModeScheduleTime: scheduledTimestamp)]
+}
+
+private func scheduledResultMessageIds(_ result: Api.Updates) -> Set<MessageId> {
+    return Set(result.allUpdates.compactMap { update -> MessageId? in
+        if case let .updateNewScheduledMessage(data) = update {
+            return data.message.id(namespace: Namespaces.Message.ScheduledCloud)
+        }
+        return nil
+    })
+}
+
 func applyUpdateMessage(postbox: Postbox, stateManager: AccountStateManager, message: Message, cacheReferenceKey: CachedSentMediaReferenceKey?, result: Api.Updates, accountPeerId: PeerId, pendingMessageEvent: @escaping (PeerPendingMessageDelivered) -> Void) -> Signal<Void, NoError> {
     return postbox.transaction { transaction -> Void in
         let messageId: Int32?
@@ -342,11 +358,19 @@ func applyUpdateMessage(postbox: Postbox, stateManager: AccountStateManager, mes
                 } else if Namespaces.Message.allScheduled.contains(message.id.namespace) {
                     namespace = Namespaces.Message.ScheduledCloud
                 }
+                let scheduledId = MessageId(peerId: currentMessage.id.peerId, namespace: Namespaces.Message.ScheduledCloud, id: messageId)
+                if scheduledResultMessageIds(result).contains(scheduledId) {
+                    namespace = Namespaces.Message.ScheduledCloud
+                }
                 updatedId = MessageId(peerId: currentMessage.id.peerId, namespace: namespace, id: messageId)
             } else {
                 updatedId = currentMessage.id
             }
             
+            if updatedId.namespace == Namespaces.Message.ScheduledCloud {
+                attributes = preserveGhostModeSchedule(attributes, from: currentMessage, scheduledTimestamp: updatedTimestamp ?? currentMessage.timestamp)
+            }
+
             for attribute in currentMessage.attributes {
                 if let attribute = attribute as? OutgoingMessageInfoAttribute {
                     bubbleUpEmojiOrStickersets = attribute.bubbleUpEmojiOrStickersets
@@ -532,6 +556,10 @@ func applyUpdateGroupMessages(postbox: Postbox, stateManager: AccountStateManage
             }
         }
         
+        if !scheduledResultMessageIds(result).isEmpty {
+            namespace = Namespaces.Message.ScheduledCloud
+        }
+
         var resultMessages: [MessageId: StoreMessage] = [:]
         for apiMessage in result.messages {
             var peerIsForum = false
@@ -637,7 +665,11 @@ func applyUpdateGroupMessages(postbox: Postbox, stateManager: AccountStateManage
                 let text: String
  
                 media = updatedMessage.media
-                attributes = updatedMessage.attributes
+                if updatedId.namespace == Namespaces.Message.ScheduledCloud {
+                    attributes = preserveGhostModeSchedule(updatedMessage.attributes, from: currentMessage, scheduledTimestamp: updatedMessage.timestamp)
+                } else {
+                    attributes = updatedMessage.attributes
+                }
                 text = updatedMessage.text
                 
                 var storeForwardInfo: StoreMessageForwardInfo?
