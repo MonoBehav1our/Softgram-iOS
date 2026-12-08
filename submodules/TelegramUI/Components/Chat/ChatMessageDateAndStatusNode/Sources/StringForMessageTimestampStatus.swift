@@ -127,6 +127,9 @@ public func stringForMessageTimestampStatus(
     associatedData: ChatMessageItemAssociatedData,
     ignoreAuthor: Bool = false
 ) -> String {
+    if let deletion = message.attributes.first(where: { $0 is ShadowDeletionDisplayAttribute }) as? ShadowDeletionDisplayAttribute {
+        return deletion.statusText
+    }
     if message.id.namespace == Namespaces.Message.SoftgramArchived {
         let time = stringForMessageTimestamp(timestamp: message.timestamp, dateTimeFormat: dateTimeFormat, withSeconds: associatedData.showTimestampSeconds)
         return "🗑 \(time)"

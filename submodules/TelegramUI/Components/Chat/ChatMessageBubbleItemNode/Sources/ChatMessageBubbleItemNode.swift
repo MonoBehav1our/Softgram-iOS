@@ -6725,6 +6725,19 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
     }
     
     private func gestureRecognized(gesture: TapLongTapOrDoubleTapGesture, location: CGPoint, recognizer: TapLongTapOrDoubleTapGestureRecognizer?) -> InternalBubbleTapAction? {
+        // A synthetic archived message is not in Postbox. Do not route taps, links or other
+        // gestures through the normal live-message actions; offer only its local context menu.
+        if let item = self.item, item.message.id.namespace == Namespaces.Message.SoftgramArchived {
+            if case .longTap = gesture {
+                return .openContextMenu(InternalBubbleTapAction.OpenContextMenu(tapMessage: item.message, selectAll: false, subFrame: self.backgroundNode.frame, disableDefaultPressAnimation: false))
+            }
+            if case .tap = gesture, item.message.media.contains(where: { $0 is TelegramMediaImage || $0 is TelegramMediaFile }) {
+                return .action(InternalBubbleTapAction.Action({
+                    let _ = item.controllerInteraction.openMessage(item.message, OpenMessageParams(mode: .default))
+                }, contextMenuOnLongPress: true))
+            }
+            return nil
+        }
         var mediaMessage: Message?
         var forceOpen = false
         if let item = self.item {

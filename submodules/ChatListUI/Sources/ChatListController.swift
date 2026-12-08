@@ -5506,7 +5506,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                     canStop = !user.flags.contains(.isSupport)
                     deleteTitle = strongSelf.presentationData.strings.ChatList_DeleteChat
                 } else if case .secretChat = chatPeer {
-                    canClear = true
+                    // Softgram step J: no "Clear History" in the secret chat deletion menu (it stays in ordinary chats).
+                    canClear = false
                     deleteTitle = strongSelf.presentationData.strings.ChatList_DeleteChat
                 }
                 
@@ -5595,6 +5596,21 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                             })
                         ], parseMarkdown: true), in: .window(.root))
                     }))
+
+                    // Softgram step J: "Delete for Companion" goes last (below "Delete for everyone").
+                    if SoftgramDeleteChatForCompanionUI.isAvailable(context: strongSelf.context, peerId: peer.peerId) {
+                        actions.append(AlertScreen.Action(title: SoftgramDeleteChatForCompanionUI.actionTitle, type: .destructive, action: {
+                            guard let strongSelf = self else {
+                                return
+                            }
+                            SoftgramDeleteChatForCompanionUI.begin(context: strongSelf.context, peerId: peer.peerId, present: { [weak strongSelf] c in
+                                strongSelf?.present(c, in: .window(.root))
+                            }, push: { [weak strongSelf] c in
+                                strongSelf?.push(c)
+                            }, removed: {
+                            })
+                        }))
+                    }
                 } else {
                     alertAction = .delete
                     
@@ -5703,6 +5719,21 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                             strongSelf.schedulePeerChatRemoval(peer: peer, type: .forEveryone, deleteGloballyIfPossible: true, completion: {
                             })
                         }))
+
+                        // Softgram step J: "Delete for Companion" goes last (below "Delete for everyone").
+                        if SoftgramDeleteChatForCompanionUI.isAvailable(context: strongSelf.context, peerId: peer.peerId) {
+                            actions.append(AlertScreen.Action(title: SoftgramDeleteChatForCompanionUI.actionTitle, type: .destructive, action: {
+                                guard let strongSelf = self else {
+                                    return
+                                }
+                                SoftgramDeleteChatForCompanionUI.begin(context: strongSelf.context, peerId: peer.peerId, present: { [weak strongSelf] c in
+                                    strongSelf?.present(c, in: .window(.root))
+                                }, push: { [weak strongSelf] c in
+                                    strongSelf?.push(c)
+                                }, removed: {
+                                })
+                            }))
+                        }
                     } else if !canStop {
                         actions.append(AlertScreen.Action(title: deleteTitle, type: .destructive, action: {
                             guard let strongSelf = self else {
@@ -6049,12 +6080,19 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                     completion(true)
                 }))
             } else {
-                actions.append(.init(title: self.presentationData.strings.ChatList_DeleteForCurrentUser, type: .destructive, action: { [weak self] in
-                    self?.schedulePeerChatRemoval(peer: peer, type: .forLocalPeer, deleteGloballyIfPossible: deleteGloballyIfPossible, completion: {
-                        removed()
-                    })
-                    completion(true)
-                }))
+                // Softgram step J: a secret chat has no "Delete for me" (only for everyone / for companion).
+                var isSecretChatPeer = false
+                if case .secretChat = chatPeer {
+                    isSecretChatPeer = true
+                }
+                if !isSecretChatPeer {
+                    actions.append(.init(title: self.presentationData.strings.ChatList_DeleteForCurrentUser, type: .destructive, action: { [weak self] in
+                        self?.schedulePeerChatRemoval(peer: peer, type: .forLocalPeer, deleteGloballyIfPossible: deleteGloballyIfPossible, completion: {
+                            removed()
+                        })
+                        completion(true)
+                    }))
+                }
                 
                 actions.append(.init(title: self.presentationData.strings.ChatList_DeleteForEveryone(mainPeer.compactDisplayTitle).string, type: .destructive, action: { [weak self] in
                     guard let strongSelf = self else {
@@ -6072,9 +6110,25 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                         })
                     ], parseMarkdown: true), in: .window(.root))
                 }))
+                // Softgram step F3: hidden while softgramDeleteForCompanionAvailability == .off.
+                if SoftgramDeleteChatForCompanionUI.isAvailable(context: self.context, peerId: peer.peerId) {
+                    actions.append(.init(title: SoftgramDeleteChatForCompanionUI.actionTitle, type: .destructive, action: { [weak self] in
+                        guard let strongSelf = self else {
+                            return
+                        }
+                        completion(false)
+                        SoftgramDeleteChatForCompanionUI.begin(context: strongSelf.context, peerId: peer.peerId, present: { [weak strongSelf] c in
+                            strongSelf?.present(c, in: .window(.root))
+                        }, push: { [weak strongSelf] c in
+                            strongSelf?.push(c)
+                        }, removed: {
+                            removed()
+                        })
+                    }))
+                }
             }
             actions.append(.init(title: self.presentationData.strings.Common_Cancel))
-            
+
             let title: String = self.presentationData.strings.ChatList_DeleteChat
             var text: String
             if mainPeer.id == self.context.account.peerId {

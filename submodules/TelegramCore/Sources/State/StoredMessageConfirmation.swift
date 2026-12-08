@@ -268,9 +268,9 @@ func confirmStoredMessagesOnce(accountPeerId: PeerId, postbox: Postbox, source: 
 ///
 /// Returns the ids it deleted: the private-chat and basic-group ones, then the channel ones, each in the order given.
 @discardableResult
-func deleteStoredMessagesAsReceivedDeletion(transaction: Transaction, mediaBox: MediaBox, ids: [MessageId]) -> [MessageId] {
+func deleteStoredMessagesAsReceivedDeletion(transaction: Transaction, mediaBox: MediaBox, ids: [MessageId], postbox: Postbox? = nil) -> [MessageId] {
+    softgramArchiveReceivedDeletions(transaction: transaction, ids: ids, postbox: postbox)
     softgramRestoreNotifiedMessages(transaction: transaction, ids: ids)
-    softgramArchiveReceivedDeletions(transaction: transaction, ids: ids)
     var regularIds: [MessageId] = []
     var channelIds: [MessageId] = []
     for id in ids {
@@ -312,7 +312,7 @@ func deleteStoredMessagesAsReceivedDeletion(transaction: Transaction, mediaBox: 
 ///
 /// Returns the ids it deleted.
 @discardableResult
-func applyStoredMessageConfirmation(transaction: Transaction, accountPeerId: PeerId, mediaBox: MediaBox, confirmation: StoredMessageConfirmation, versions: [MessageId: UInt32]) -> [MessageId] {
+func applyStoredMessageConfirmation(transaction: Transaction, accountPeerId: PeerId, mediaBox: MediaBox, confirmation: StoredMessageConfirmation, versions: [MessageId: UInt32], postbox: Postbox? = nil) -> [MessageId] {
     func isUnchanged(_ id: MessageId) -> Bool {
         guard let version = versions[id], let message = transaction.getMessage(id) else {
             return false
@@ -328,12 +328,12 @@ func applyStoredMessageConfirmation(transaction: Transaction, accountPeerId: Pee
         }
     }
 
-    let deletedIds = deleteStoredMessagesAsReceivedDeletion(transaction: transaction, mediaBox: mediaBox, ids: missingIds)
+    let deletedIds = deleteStoredMessagesAsReceivedDeletion(transaction: transaction, mediaBox: mediaBox, ids: missingIds, postbox: postbox)
     if !refreshed.isEmpty {
         updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: confirmation.peers)
         for message in refreshed {
             if case let .Id(id) = message.id, let previous = transaction.getMessage(id) {
-                softgramArchivePreviousVersion(transaction: transaction, previous: previous, replacement: message)
+                softgramArchivePreviousVersion(transaction: transaction, previous: previous, replacement: message, postbox: postbox)
             }
         }
         let _ = transaction.addMessages(refreshed, location: .Random)

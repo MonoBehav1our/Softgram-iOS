@@ -85,6 +85,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     public var chatListController: ChatListController?
     public var accountSettingsController: PeerInfoScreen?
     public var newsController: NewsScreen?
+    public var shadowStorageController: ViewController?
     
     private var permissionsDisposable: Disposable?
     private var presentationDataDisposable: Disposable?
@@ -218,6 +219,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         let callListController = CallListController(context: self.context, mode: .tab)
         // Created even when hidden, like the calls tab: `updateRootControllers` shows and hides it.
         let newsController = NewsScreen(context: self.context)
+        // Created even when hidden, like Calls and News: `updateRootControllers` shows and hides it.
+        let shadowStorageController = shadowStorageTabController(context: self.context, asTab: true)
+        let tabVisibility = SoftgramSettings.currentTabVisibility
         
         var controllers: [ViewController] = []
         
@@ -225,17 +229,20 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         contactsController.switchToChatsController = {  [weak self] in
             self?.openChatsController(activateSearch: false)
         }
-        if !showNewsTab {
+        if !showNewsTab && !tabVisibility.hidesContacts {
             controllers.append(contactsController)
         }
         
-        if showCallsTab {
+        if showCallsTab && !tabVisibility.hidesCalls {
             controllers.append(callListController)
         }
         if showNewsTab {
             controllers.append(newsController)
         }
         controllers.append(chatListController)
+        if !tabVisibility.hidesShadowStorage {
+            controllers.append(shadowStorageController)
+        }
         
         var restoreSettignsController: (ViewController & SettingsController)?
         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
@@ -267,11 +274,12 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         controllers.append(accountSettingsController)
                 
         let chatsIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0
-        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : chatsIndex, searchAfter: chatListController)
+        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : chatsIndex, searchAfter: tabVisibility.hidesShadowStorage ? chatListController : shadowStorageController)
         
         self.contactsController = contactsController
         self.callListController = callListController
         self.newsController = newsController
+        self.shadowStorageController = shadowStorageController
         self.chatListController = chatListController
         self.accountSettingsController = accountSettingsController
         self.rootTabController = tabBarController
@@ -282,17 +290,23 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         guard let rootTabController = self.rootTabController as? TabBarControllerImpl else {
             return
         }
+        let tabVisibility = SoftgramSettings.currentTabVisibility
         var controllers: [ViewController] = []
-        if !showNewsTab {
-            controllers.append(self.contactsController!)
+        if !showNewsTab && !tabVisibility.hidesContacts, let contactsController = self.contactsController {
+            controllers.append(contactsController)
         }
-        if showCallsTab {
-            controllers.append(self.callListController!)
+        if showCallsTab && !tabVisibility.hidesCalls, let callListController = self.callListController {
+            controllers.append(callListController)
         }
         if showNewsTab, let newsController = self.newsController {
             controllers.append(newsController)
         }
         controllers.append(self.chatListController!)
+        var searchAfterController: ViewController = self.chatListController!
+        if !tabVisibility.hidesShadowStorage, let shadowStorageController = self.shadowStorageController {
+            controllers.append(shadowStorageController)
+            searchAfterController = shadowStorageController
+        }
         controllers.append(self.accountSettingsController!)
 
         // A removed selected tab would otherwise fall back to index 0 (Contacts): select Chats instead.
@@ -300,7 +314,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         if let currentController = rootTabController.currentController, !controllers.contains(where: { $0 === currentController }) {
             selectedIndex = controllers.firstIndex(where: { $0 === self.chatListController })
         }
-        rootTabController.setControllers(controllers, selectedIndex: selectedIndex, searchAfter: self.chatListController)
+        rootTabController.setControllers(controllers, selectedIndex: selectedIndex, searchAfter: searchAfterController)
     }
     
     public func openChatsController(activateSearch: Bool, filter: ChatListSearchFilter = .chats, query: String? = nil) {
@@ -987,7 +1001,11 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     }
     
     public func startNewCall() {
-        self.callListController?.tabBarActivateSearch()
+        guard let callListController = self.callListController, self.rootTabController?.controllers.contains(where: { $0 === callListController }) == true else {
+            // The Calls tab is hidden in Softgram settings, so there is no call list to search.
+            return
+        }
+        callListController.tabBarActivateSearch()
     }
 }
 

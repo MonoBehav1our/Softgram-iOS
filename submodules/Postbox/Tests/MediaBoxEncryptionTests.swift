@@ -6,6 +6,172 @@ import RangeSet
 @testable import Postbox
 
 final class MediaBoxEncryptionTests: XCTestCase {
+    func testShadowReaderKeepsUnlinkedResourceWithoutPlaintextStagingFile() throws {
+        let mediaBox = self.makeMediaBox(key: nil, encryptWrites: false)
+        let resource = TestResource("shadow-reader")
+        let data = Self.payload(4096)
+        mediaBox.storeResourceData(resource.id, data: data, synchronous: true)
+        let source = try XCTUnwrap(mediaBox.completedResourceStoragePath(resource))
+        let opened = expectation(description: "opened reader")
+        let savedReader = Atomic<MediaBoxFileReader?>(value: nil)
+        mediaBox.dataQueue.async {
+            let _ = savedReader.swap(mediaBox.openCompleteResourceForShadow(resource.id))
+            opened.fulfill()
+        }
+        self.wait(for: [opened], timeout: 10)
+        let reader = try XCTUnwrap(savedReader.with { $0 })
+        try FileManager.default.removeItem(atPath: source)
+        XCTAssertEqual(reader.readAll(), data)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source))
+    }
+
+    func testShadowRestoreNotifiesExistingStatusSubscriber() throws {
+        let mediaBox = self.makeMediaBox(key: Self.key(7, 9), encryptWrites: true)
+        let resource = TestResource("shadow-restore-status")
+        let data = Self.payload(4096)
+        mediaBox.storeResourceData(resource.id, data: data, synchronous: true)
+        let source = try XCTUnwrap(mediaBox.completedResourceStoragePath(resource))
+        let shadow = self.basePath + "/shadow-restore-status-file"
+        XCTAssertTrue(mediaBox.copyCompleteResourceToShadow(resource.id, destinationPath: shadow, requireEncryption: true))
+        try FileManager.default.removeItem(atPath: source)
+
+        let remote = expectation(description: "initial remote status")
+        remote.assertForOverFulfill = false
+        let local = expectation(description: "restored local status")
+        local.assertForOverFulfill = false
+        let disposable = mediaBox.resourceStatus(resource).start(next: { status in
+            switch status {
+            case .Remote: remote.fulfill()
+            case .Local: local.fulfill()
+            default: break
+            }
+        })
+        self.wait(for: [remote], timeout: 10)
+        XCTAssertTrue(mediaBox.restoreResourceFromShadow(resource.id, sourcePath: shadow))
+        self.wait(for: [local], timeout: 10)
+        disposable.dispose()
+    }
+
+    func testShadowStageKeepsOriginalWhenResourceIsReplaced() throws {
+        let mediaBox = self.makeMediaBox(key: Self.key(6, 8), encryptWrites: true)
+        let resource = TestResource("shadow-stage-replaced")
+        let original = Self.payload(4096, seed: 1)
+        let replacement = Self.payload(4096, seed: 2)
+        mediaBox.storeResourceData(resource.id, data: original, synchronous: true)
+        let source = try XCTUnwrap(mediaBox.completedResourceStoragePath(resource))
+        let staged = self.basePath + "/shadow-stage-replaced-temp"
+        let shadow = self.basePath + "/shadow-stage-replaced-final"
+        XCTAssertTrue(mediaBox.stageCompleteResourceForShadow(resource.id, stagedPath: staged, requireEncryption: true))
+
+        mediaBox.storeResourceData(resource.id, data: replacement, synchronous: true)
+        XCTAssertEqual(MediaBoxContent.read(path: source), replacement)
+        XCTAssertTrue(mediaBox.finishShadowResource(stagedPath: staged, destinationPath: shadow, requireEncryption: true))
+        try FileManager.default.removeItem(atPath: source)
+        XCTAssertTrue(mediaBox.restoreResourceFromShadow(resource.id, sourcePath: shadow))
+        XCTAssertEqual(MediaBoxContent.read(path: source), original)
+    }
+
+    func testShadowStageDoesNotExposePlaintextWhenEncryptionRequired() {
+        let mediaBox = self.makeMediaBox(key: nil, encryptWrites: false)
+        let resource = TestResource("shadow-stage-plain")
+        mediaBox.storeResourceData(resource.id, data: Data("secret".utf8), synchronous: true)
+        let staged = self.basePath + "/shadow-stage-plain-temp"
+        XCTAssertFalse(mediaBox.stageCompleteResourceForShadow(resource.id, stagedPath: staged, requireEncryption: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged))
+    }
+
+    func testShadowStagingHoldsResourceAcrossForcedDeletion() throws {
+        let mediaBox = self.makeMediaBox(key: Self.key(2, 4), encryptWrites: true)
+        let resource = TestResource("shadow-stage")
+        let data = Self.payload(4096)
+        mediaBox.storeResourceData(resource.id, data: data, synchronous: true)
+        let source = mediaBox.completedResourceStoragePath(resource)!
+        let staged = self.basePath + "/shadow-stage-temp"
+        let shadow = self.basePath + "/shadow-stage-final"
+        XCTAssertTrue(mediaBox.stageCompleteResourceForShadow(resource.id, stagedPath: staged, requireEncryption: true))
+        try FileManager.default.removeItem(atPath: source)
+        XCTAssertTrue(mediaBox.finishShadowResource(stagedPath: staged, destinationPath: shadow, requireEncryption: true))
+        try FileManager.default.removeItem(atPath: staged)
+        XCTAssertTrue(mediaBox.restoreResourceFromShadow(resource.id, sourcePath: shadow))
+        XCTAssertEqual(MediaBoxContent.read(path: source), data)
+    }
+
+    func testShadowStagingRunsBeforeSubsequentlyQueuedForcedPurge() {
+        let mediaBox = self.makeMediaBox(key: Self.key(3, 5), encryptWrites: true)
+        let resource = TestResource("shadow-queued-stage")
+        let data = Self.payload(4096)
+        mediaBox.storeResourceData(resource.id, data: data, synchronous: true)
+        let staged = self.basePath + "/queued-stage"
+        let shadow = self.basePath + "/queued-shadow"
+        let purgeFinished = expectation(description: "forced purge")
+        mediaBox.dataQueue.async {
+            XCTAssertTrue(mediaBox.stageCompleteResourceForShadow(resource.id, stagedPath: staged, requireEncryption: true))
+        }
+        let disposable = mediaBox.removeCachedResources([resource.id], force: true).start(completed: {
+            purgeFinished.fulfill()
+        })
+        self.wait(for: [purgeFinished], timeout: 10)
+        disposable.dispose()
+        XCTAssertTrue(mediaBox.finishShadowResource(stagedPath: staged, destinationPath: shadow, requireEncryption: true))
+        XCTAssertTrue(mediaBox.restoreResourceFromShadow(resource.id, sourcePath: shadow))
+        XCTAssertEqual(mediaBox.completedResourceStoragePath(resource).flatMap { MediaBoxContent.read(path: $0) }, data)
+    }
+
+    func testShadowResourceCopySurvivesCacheDeletionAndRestoresEncrypted() throws {
+        let mediaBox = self.makeMediaBox(key: Self.key(1, 3), encryptWrites: true)
+        let resource = TestResource("shadow-copy")
+        let data = Self.payload(4096)
+        mediaBox.storeResourceData(resource.id, data: data, synchronous: true)
+        let source = mediaBox.completedResourceStoragePath(resource)!
+        let shadow = self.basePath + "/shadow-copy"
+        XCTAssertTrue(mediaBox.copyCompleteResourceToShadow(resource.id, destinationPath: shadow, requireEncryption: true))
+        XCTAssertNotEqual(self.fileBytes(shadow), data)
+        try FileManager.default.removeItem(atPath: source)
+        XCTAssertTrue(mediaBox.restoreResourceFromShadow(resource.id, sourcePath: shadow))
+        XCTAssertEqual(MediaBoxContent.read(path: source), data)
+        XCTAssertTrue(MediaBoxContent.isEncrypted(path: source))
+    }
+
+    func testShadowCopyRequiringEncryptionRejectsUnkeyedPlaintext() {
+        let mediaBox = self.makeMediaBox(key: nil, encryptWrites: false)
+        let resource = TestResource("shadow-no-key")
+        mediaBox.storeResourceData(resource.id, data: Data("secret".utf8), synchronous: true)
+        let shadow = self.basePath + "/shadow-plain"
+        XCTAssertFalse(mediaBox.copyCompleteResourceToShadow(resource.id, destinationPath: shadow, requireEncryption: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: shadow))
+    }
+
+    func testShadowCopyReplacesIncompleteExistingCopy() throws {
+        let mediaBox = self.makeMediaBox(key: Self.key(4, 6), encryptWrites: true)
+        let resource = TestResource("shadow-replace-incomplete")
+        let data = Self.payload(4096)
+        mediaBox.storeResourceData(resource.id, data: data, synchronous: true)
+        let source = mediaBox.completedResourceStoragePath(resource)!
+        let shadow = self.basePath + "/shadow-incomplete"
+        try Data("incomplete".utf8).write(to: URL(fileURLWithPath: shadow))
+
+        XCTAssertTrue(mediaBox.copyCompleteResourceToShadow(resource.id, destinationPath: shadow, requireEncryption: true))
+        XCTAssertTrue(MediaBoxContent.isEncrypted(path: shadow))
+        try FileManager.default.removeItem(atPath: source)
+        XCTAssertTrue(mediaBox.restoreResourceFromShadow(resource.id, sourcePath: shadow))
+        XCTAssertEqual(MediaBoxContent.read(path: source), data)
+    }
+
+    func testShadowCopyReplacesDifferentContentOfSameSize() throws {
+        let mediaBox = self.makeMediaBox(key: nil, encryptWrites: false)
+        let resource = TestResource("shadow-same-size")
+        let data = Self.payload(4096, seed: 1)
+        mediaBox.storeResourceData(resource.id, data: data, synchronous: true)
+        let source = mediaBox.completedResourceStoragePath(resource)!
+        let shadow = self.basePath + "/shadow-same-size"
+        try Self.payload(4096, seed: 2).write(to: URL(fileURLWithPath: shadow))
+
+        XCTAssertTrue(mediaBox.copyCompleteResourceToShadow(resource.id, destinationPath: shadow, requireEncryption: false))
+        try FileManager.default.removeItem(atPath: source)
+        XCTAssertTrue(mediaBox.restoreResourceFromShadow(resource.id, sourcePath: shadow))
+        XCTAssertEqual(MediaBoxContent.read(path: source), data)
+    }
+
     private final class TestResource: MediaResource {
         let id: MediaResourceId
 

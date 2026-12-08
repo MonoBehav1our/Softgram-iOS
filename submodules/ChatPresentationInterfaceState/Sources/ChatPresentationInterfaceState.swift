@@ -38,6 +38,8 @@ public enum ChatTitlePanelContext: Equatable, Comparable {
     case requestInProgress
     case toastAlert(String)
     case inviteRequests([EnginePeer], Int32)
+    /// Softgram: the chat's local copy cannot proceed (size limit or low space); the text is shown under the title.
+    case softgramLocalCopyNotice(String)
     
     private var index: Int {
         switch self {
@@ -49,6 +51,8 @@ public enum ChatTitlePanelContext: Equatable, Comparable {
                 return 3
             case .inviteRequests:
                 return 4
+            case .softgramLocalCopyNotice:
+                return 5
         }
     }
     

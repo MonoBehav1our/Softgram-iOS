@@ -3,6 +3,62 @@
 Guidance for coding agents working in this repository. The project guide is [`CLAUDE.md`](CLAUDE.md): how to build,
 which simulators to use, how to drive them (XcodeBuildMCP) and the invariants of each subsystem. Read it first.
 
+## Softgram quick start
+
+Read the **Softgram — current handoff** near the top of [CLAUDE.md](CLAUDE.md) first. It records the current
+workspace, local simulator and device setup, implementation map, pending review findings and verification status.
+Use the inherited subsystem and visual guidance below as applicable. Preserve user changes and follow the user's
+explicit delegation and build preferences. The user requested review and fixes of existing Softgram customizations,
+without adding features or changing their intent.
+
+## Multi-agent work and quota economy (explicit user preference)
+
+**Latest user override (2026-12-06):** use `gpt-6.1-terra` with `low` effort for every helper.
+The user explicitly requests more useful parallel work during stage 4. Keep separate file ownership;
+do not manufacture duplicate work to consume quota. Stage-3 tests were explicitly cancelled: do not
+restart them as part of this continuation. Stage-4 targeted checks remain authorized.
+
+
+The user explicitly authorizes economical Luna/Terra helpers and asks the main model to wait silently during long
+builds/tests. Apply this preference in future sessions; do not make an expensive orchestrator poll logs or narrate
+repeated counters.
+
+- Main agent: scope, architecture, integration, decisions on data safety, final review and a concise result.
+- `gpt-6-luna`, low reasoning: log/process monitoring, bounded searches, straightforward documentation edits.
+  Luna medium: small implementation or regression-test tasks with a precise API and limited files.
+- `gpt-6.1-terra`, medium: a narrow code review, a moderately involved helper or UI inspection when tools exist.
+  Use a more expensive model only when the actual problem warrants it; routine waiting never does.
+- For a model override, spawn with `fork_turns="none"` and a short self-contained task: absolute workspace, relevant
+  instructions, exact file ownership, API contract, acceptance criteria, allowed commands, and stop conditions.
+  Do not copy the full conversation or giant logs into each helper. Reuse an existing helper for a related narrow
+  follow-up when useful; start a fresh small context if its old task/context is no longer relevant.
+- Usually use one implementation/review helper plus one cheap monitor, not three broad implementation agents.
+  Parallelize independent files/checks inside the CURRENT stage. Do not start inventory, secret-chat or deleted-chat
+  subsystems in parallel merely because slots are free. Never have two agents edit the same file concurrently.
+  A read-only review means no source writes and no independent build unless explicitly assigned.
+- Let helpers fix trivial mistakes in their OWN assigned files. Send concrete diagnostics for integration decisions;
+  avoid repeatedly escalating a missing fixture helper or argument label to the expensive main model.
+- Delegate each long command and its monitoring to one cheap helper. Redirect full output to `/private/tmp`, retain
+  process/session IDs and the exact invocation. The main agent uses `collaboration.wait_agent` instead of polling.
+  Monitor messages should contain ONLY an actionable failure or final completion, not repeated green progress.
+  A successful progress message wakes the expensive model too. User-facing updates should report real findings.
+- Distinguish build success, actual test execution, and UI verification. Do not count a run with zero tests as passed.
+  Report skips and failures from XCTest summaries. `ReadMetricsContractTests.testR5...` intentionally waits 430 s;
+  cold Lean `HistoryWorldTests` can compile for about 40 minutes. Neither alone proves a stall.
+- Do not duplicate a running build/test because another agent cannot access its tool session. Session IDs may belong
+  to a different agent; use the redirected log and OS PID. Preserve running work on a handoff, record it precisely,
+  and stop monitoring/launching dependent commands unless the user asks to keep the monitor active. Only terminate
+  a build when authorized or when a concrete safety/resource problem requires it.
+- Prefer one final required suite after a stable batch of changes. Start with targeted regression tests, then run
+  required checks; repeat broad checks only after a new change/failure warrants them. Preserve prior evidence.
+- Avoid concurrent Bazel commands in the same output base. If independent validation actually saves time, use an
+  explicitly separate output root AND `--symlink_prefix`, with the shared disk cache. Watch disk use before creating
+  more caches. **Make.py currently ignores `--bazelArguments`**, so it cannot pass a symlink prefix: use direct Bazel
+  when isolation requires it. Do not overwrite the main `bazel-bin/out/testlogs` links accidentally.
+- Save a handoff in the current section of `CLAUDE.md`: what changed, verified versus pending, active command/PID/log,
+  next exact action, untouched user data, and limitations. Preserve all earlier uncommitted/untracked work. No push,
+  wholesale reset, user-app replacement, or feature-scope expansion is implied by a request to continue.
+
 ## Visual features and animations: judge them from recorded frames
 
 A green build and passing unit tests say nothing about how a change looks or moves. For any visual change, and always

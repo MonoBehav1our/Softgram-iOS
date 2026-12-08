@@ -75,6 +75,24 @@ final class ItemCacheTable: Table {
         }
         return nil
     }
+
+    func getEntries(collectionId: ItemCacheCollectionId) -> [(ItemCacheEntryId, CodableEntry)] {
+        var result: [(ItemCacheEntryId, CodableEntry)] = []
+        let emptyKey = self.lowerBound(collectionId: collectionId)
+        if let value = self.valueBox.get(self.table, key: emptyKey) {
+            result.append((ItemCacheEntryId(collectionId: collectionId, key: ValueBoxKey(length: 0)), CodableEntry(data: value.makeData())))
+        }
+        self.valueBox.range(self.table, start: emptyKey, end: self.upperBound(collectionId: collectionId), values: { key, value in
+            let itemKey = ValueBoxKey(length: key.length - 2)
+            if itemKey.length > 0 {
+                memcpy(itemKey.memory, key.memory.advanced(by: 2), itemKey.length)
+            }
+            let id = ItemCacheEntryId(collectionId: collectionId, key: itemKey)
+            result.append((id, CodableEntry(data: value.makeData())))
+            return true
+        }, limit: 0)
+        return result
+    }
     
     func remove(id: ItemCacheEntryId, metaTable: ItemCacheMetaTable) {
         self.valueBox.remove(self.table, key: self.itemKey(id: id), secure: false)

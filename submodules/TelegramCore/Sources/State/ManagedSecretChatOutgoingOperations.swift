@@ -1834,6 +1834,9 @@ private func sendMessage(auxiliaryMethods: AccountAuxiliaryMethods, postbox: Pos
                             })
                             
                             maybeReadSecretOutgoingMessage(transaction: transaction, index: MessageIndex(id: message.id, timestamp: timestamp))
+                            if case .message = result {
+                                softgramChatLocalCopyCapture(transaction: transaction, postbox: postbox, ids: [message.id])
+                            }
                             
                             var sentStickers: [TelegramMediaFile] = []
                             for media in message.media {
@@ -2011,6 +2014,7 @@ private func sendStandaloneMessage(auxiliaryMethods: AccountAuxiliaryMethods, po
                         let idMapping = transaction.addMessages([storedMessage], location: .Random)
                         if let id = idMapping[globallyUniqueId] {
                             maybeReadSecretOutgoingMessage(transaction: transaction, index: MessageIndex(id: id, timestamp: timestamp))
+                            softgramChatLocalCopyCapture(transaction: transaction, postbox: postbox, ids: [id])
                         }
                         
                         var sentStickers: [TelegramMediaFile] = []

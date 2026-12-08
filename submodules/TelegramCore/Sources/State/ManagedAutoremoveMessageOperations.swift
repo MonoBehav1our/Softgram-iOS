@@ -37,7 +37,7 @@ private final class ManagedAutoremoveMessageOperationsHelper {
     }
 }
 
-func managedAutoremoveMessageOperations(network: Network, postbox: Postbox, isRemove: Bool) -> Signal<Void, NoError> {
+func managedAutoremoveMessageOperations(network: Network, postbox: Postbox, accountId: Int64, isRemove: Bool) -> Signal<Void, NoError> {
     return Signal { _ in
         let helper = Atomic(value: ManagedAutoremoveMessageOperationsHelper())
         
@@ -82,6 +82,15 @@ func managedAutoremoveMessageOperations(network: Network, postbox: Postbox, isRe
                     Logger.shared.log("Autoremove", "Performing autoremove for \(entry.messageId), isRemove: \(isRemove)")
 
                     if let message = transaction.getMessage(entry.messageId) {
+                        if message.id.peerId.namespace == Namespaces.Peer.SecretChat,
+                           ShadowStorageSettings.isEnabled(.secretChats),
+                           let key = SoftgramSecretVaultKeychain.key(accountId: accountId, create: true) {
+                            SoftgramSecretChatArchive.prepareExpiration(transaction: transaction, message: message, key: key, postbox: postbox)
+                        }
+                        if message.id.peerId.namespace == Namespaces.Peer.SecretChat {
+                            // Step G: a self-destructing secret message is copied (text, and media downloaded so far) first.
+                            SoftgramSecretChatCopyPreservation.preserve(transaction: transaction, postbox: postbox, ids: [message.id])
+                        }
                         if message.id.peerId.namespace == Namespaces.Peer.SecretChat || isRemove {
                             _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [entry.messageId])
                         } else {

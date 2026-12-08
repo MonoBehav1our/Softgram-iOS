@@ -936,6 +936,12 @@ public final class Transaction {
         return self.postbox?.getMessage(id)
     }
     
+    /// The author id stored with the message, available even when the author Peer is not in the peer table.
+    public func getMessageAuthorId(_ id: MessageId) -> PeerId? {
+        assert(!self.disposed)
+        return self.postbox?.getMessageAuthorId(id)
+    }
+
     public func getMessageGroup(_ id: MessageId) -> [Message]? {
         assert(!self.disposed)
         return self.postbox?.getMessageGroup(at: id)
@@ -1019,6 +1025,11 @@ public final class Transaction {
     public func retrieveItemCacheEntry(id: ItemCacheEntryId) -> CodableEntry? {
         assert(!self.disposed)
         return self.postbox?.retrieveItemCacheEntry(id: id)
+    }
+
+    public func getItemCacheEntries(collectionId: ItemCacheCollectionId) -> [(ItemCacheEntryId, CodableEntry)] {
+        assert(!self.disposed)
+        return self.postbox?.itemCacheTable.getEntries(collectionId: collectionId) ?? []
     }
     
     public func clearItemCacheCollection(collectionId: ItemCacheCollectionId) {
@@ -5370,6 +5381,13 @@ final class PostboxImpl {
         return nil
     }
     
+    func getMessageAuthorId(_ id: MessageId) -> PeerId? {
+        if let index = self.messageHistoryIndexTable.getIndex(id) {
+            return self.messageHistoryTable.getMessage(index)?.authorId
+        }
+        return nil
+    }
+
     func getMessageGroup(at id: MessageId) -> [Message]? {
         guard let index = self.messageHistoryIndexTable.getIndex(id) else {
             return nil

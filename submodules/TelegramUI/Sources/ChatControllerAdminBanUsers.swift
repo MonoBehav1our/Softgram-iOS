@@ -580,7 +580,6 @@ extension ChatControllerImpl {
             
             var contextItems: [ContextMenuItem] = []
             var canDisplayContextMenu = true
-
             if options.contains(.cancelSending) {
                 contextItems.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Conversation_ContextMenuCancelSending, textColor: .destructive, icon: { _ in nil }, action: { [weak self] _, f in
                     f(.dismissWithoutContent)
@@ -598,6 +597,62 @@ extension ChatControllerImpl {
             }
             
             let unsendPersonalMessagesState = AlertCheckComponent.ExternalState()
+            // Order (step I): Delete for me, Delete for me and <Name> (everyone), Delete for Companion.
+            if options.contains(.deleteLocally) {
+                var localOptionText = self.presentationData.strings.Conversation_DeleteMessagesForMe
+                if self.chatLocation.peerId == self.context.account.peerId {
+                    if case .scheduledMessages = self.presentationInterfaceState.subject {
+                        localOptionText = messageIds.count > 1 ? self.presentationData.strings.ScheduledMessages_Reminder_DeleteMany : self.presentationData.strings.ScheduledMessages_Reminder_Delete
+                    } else if case .peer(self.context.account.peerId) = self.chatLocation, messages.values.allSatisfy({ message in message?._asMessage().effectivelyIncoming(self.context.account.peerId) ?? false }) {
+                        localOptionText = self.presentationData.strings.Chat_ConfirmationRemoveFromSavedMessages
+                    } else {
+                        localOptionText = self.presentationData.strings.Chat_ConfirmationDeleteFromSavedMessages
+                    }
+                } else if case .scheduledMessages = self.presentationInterfaceState.subject {
+                    localOptionText = messageIds.count > 1 ? self.presentationData.strings.ScheduledMessages_DeleteMany : self.presentationData.strings.ScheduledMessages_Delete
+                } else {
+                    if options.contains(.unsendPersonal) {
+                        localOptionText = self.presentationData.strings.Chat_DeleteMessagesConfirmation(Int32(messageIds.count))
+                    } else if case .peer(self.context.account.peerId) = self.chatLocation {
+                        if messageIds.count == 1 {
+                            localOptionText = self.presentationData.strings.Conversation_Moderate_Delete
+                        } else {
+                            localOptionText = self.presentationData.strings.Conversation_DeleteManyMessages
+                        }
+                    }
+                }
+                contextItems.append(.action(ContextMenuActionItem(text: localOptionText, textColor: .destructive, icon: { _ in nil }, action: { [weak self] c, f in
+                    if let strongSelf = self {
+                        strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withoutSelectionState() } })
+
+                        let commit: () -> Void = {
+                            guard let strongSelf = self else {
+                                return
+                            }
+                            strongSelf.beginDeleteMessagesWithUndo(messageIds: messageIds, type: unsendPersonalMessagesState.value ? .forEveryone : .forLocalPeer)
+                        }
+
+                        if "".isEmpty {
+                            f(.dismissWithoutContent)
+                            commit()
+                        } else {
+                            c?.dismiss(completion: {
+                                DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + 0.1, execute: {
+                                    commit()
+                                })
+                            })
+                        }
+                    }
+                })))
+                alertActions.append(AlertScreen.Action(title: localOptionText, type: .destructive, action: { [weak self] in
+                    if let strongSelf = self {
+                        strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withoutSelectionState() } })
+
+                        strongSelf.beginDeleteMessagesWithUndo(messageIds: messageIds, type: unsendPersonalMessagesState.value ? .forEveryone : .forLocalPeer)
+                    }
+                }))
+            }
+
             var alertText: String?
             var displayUnsendPersonalMessagesCheck = false
             if options.contains(.unsendPersonal) {
@@ -666,61 +721,25 @@ extension ChatControllerImpl {
                     }
                 }))
             }
-            if options.contains(.deleteLocally) {
-                var localOptionText = self.presentationData.strings.Conversation_DeleteMessagesForMe
-                if self.chatLocation.peerId == self.context.account.peerId {
-                    if case .scheduledMessages = self.presentationInterfaceState.subject {
-                        localOptionText = messageIds.count > 1 ? self.presentationData.strings.ScheduledMessages_Reminder_DeleteMany : self.presentationData.strings.ScheduledMessages_Reminder_Delete
-                    } else if case .peer(self.context.account.peerId) = self.chatLocation, messages.values.allSatisfy({ message in message?._asMessage().effectivelyIncoming(self.context.account.peerId) ?? false }) {
-                        localOptionText = self.presentationData.strings.Chat_ConfirmationRemoveFromSavedMessages
-                    } else {
-                        localOptionText = self.presentationData.strings.Chat_ConfirmationDeleteFromSavedMessages
-                    }
-                } else if case .scheduledMessages = self.presentationInterfaceState.subject {
-                    localOptionText = messageIds.count > 1 ? self.presentationData.strings.ScheduledMessages_DeleteMany : self.presentationData.strings.ScheduledMessages_Delete
-                } else {
-                    if options.contains(.unsendPersonal) {
-                        localOptionText = self.presentationData.strings.Chat_DeleteMessagesConfirmation(Int32(messageIds.count))
-                    } else if case .peer(self.context.account.peerId) = self.chatLocation {
-                        if messageIds.count == 1 {
-                            localOptionText = self.presentationData.strings.Conversation_Moderate_Delete
-                        } else {
-                            localOptionText = self.presentationData.strings.Conversation_DeleteManyMessages
-                        }
-                    }
+            // Softgram step E: "Delete for companion" (save per the chat's local copy settings, then delete for
+            // everyone). Shown only when `softgramDeleteForCompanionAvailability` is not `.off`; the server request
+            // itself additionally requires `.on` (see docs/contracts/step-e-delete-for-companion.md).
+            if softgramDeleteForCompanionAvailability != .off, options.contains(.deleteGlobally) || options.contains(.unsendPersonal), let companionPeerId = messageIds.first?.peerId {
+                var isScheduled = false
+                if case .scheduledMessages = self.presentationInterfaceState.subject {
+                    isScheduled = true
                 }
-                contextItems.append(.action(ContextMenuActionItem(text: localOptionText, textColor: .destructive, icon: { _ in nil }, action: { [weak self] c, f in
-                    if let strongSelf = self {
-                        strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withoutSelectionState() } })
-                        
-                        let commit: () -> Void = {
-                            guard let strongSelf = self else {
-                                return
-                            }
-                            strongSelf.beginDeleteMessagesWithUndo(messageIds: messageIds, type: unsendPersonalMessagesState.value ? .forEveryone : .forLocalPeer)
-                        }
-                        
-                        if "".isEmpty {
-                            f(.dismissWithoutContent)
-                            commit()
-                        } else {
-                            c?.dismiss(completion: {
-                                DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + 0.1, execute: {
-                                    commit()
-                                })
-                            })
-                        }
-                    }
-                })))
-                alertActions.append(AlertScreen.Action(title: localOptionText, type: .destructive, action: { [weak self] in
-                    if let strongSelf = self {
-                        strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withoutSelectionState() } })
-                        
-                        strongSelf.beginDeleteMessagesWithUndo(messageIds: messageIds, type: unsendPersonalMessagesState.value ? .forEveryone : .forLocalPeer)
-                    }
-                }))
+                if !isScheduled, SoftgramDeleteForCompanion.canOffer(peerId: companionPeerId, accountPeerId: self.context.account.peerId, messageIds: Array(messageIds)) {
+                    let companionTitle = personalPeerName != nil ? SoftgramDeleteForCompanionStrings.actionTitle : SoftgramDeleteForCompanionStrings.actionTitleGroup
+                    contextItems.append(.action(ContextMenuActionItem(text: companionTitle, textColor: .destructive, icon: { _ in nil }, action: { [weak self] _, f in
+                        f(.dismissWithoutContent)
+                        self?.softgramBeginDeleteForCompanion(peerId: companionPeerId, messageIds: messageIds)
+                    })))
+                    alertActions.append(AlertScreen.Action(title: companionTitle, type: .destructive, action: { [weak self] in
+                        self?.softgramBeginDeleteForCompanion(peerId: companionPeerId, messageIds: messageIds)
+                    }))
+                }
             }
-            
             if canDisplayContextMenu, let contextController = contextController {
                 contextController.setItems(.single(ContextController.Items(content: .list(contextItems))), minHeight: nil, animated: true)
             } else if canDisplayContextMenu, let sourceView = sourceView {

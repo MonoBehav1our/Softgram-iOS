@@ -576,6 +576,12 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             openAddContact: { [weak self] in
                 self?.openAddContact()
             },
+            openSoftgramLocalCopySettings: { [weak self] peerId in
+                guard let self else {
+                    return
+                }
+                self.controller?.push(softgramChatLocalCopySettingsController(context: self.context, peerId: peerId))
+            },
             updateBlocked: { [weak self] block in
                 self?.updateBlocked(block: block)
             },
@@ -4842,6 +4848,9 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 navigationController.popToRoot(animated: true)
             }
         }, removed: {
+            // Softgram step F3: the profile's delete sheet is the chat list's (`maybeAskForPeerChatRemoval`), so the
+            // chat-level "Delete for companion" reaches this flow too. It reports `completion(false)` (the screen stays;
+            // the removal happens only after the copy is complete and is followed by its own alert).
         })
     }
     

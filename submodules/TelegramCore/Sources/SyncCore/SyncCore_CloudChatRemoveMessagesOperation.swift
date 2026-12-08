@@ -26,17 +26,21 @@ public final class CloudChatRemoveMessagesOperation: PostboxCoding {
     public let messageIds: [MessageId]
     public let threadId: Int64?
     public let type: CloudChatRemoveMessagesType
+    /// Present only on an explicitly tracked Shadow Storage operation.
+    public let shadowOperationId: String?
     
-    public init(messageIds: [MessageId], threadId: Int64?, type: CloudChatRemoveMessagesType) {
+    public init(messageIds: [MessageId], threadId: Int64?, type: CloudChatRemoveMessagesType, shadowOperationId: String? = nil) {
         self.messageIds = messageIds
         self.threadId = threadId
         self.type = type
+        self.shadowOperationId = shadowOperationId
     }
     
     public init(decoder: PostboxDecoder) {
         self.messageIds = MessageId.decodeArrayFromBuffer(decoder.decodeBytesForKeyNoCopy("i")!)
         self.threadId = decoder.decodeOptionalInt64ForKey("threadId")
         self.type = CloudChatRemoveMessagesType(rawValue: decoder.decodeInt32ForKey("t", orElse: 0))!
+        self.shadowOperationId = decoder.decodeOptionalStringForKey("shadowOperationId")
     }
     
     public func encode(_ encoder: PostboxEncoder) {
@@ -49,6 +53,11 @@ public final class CloudChatRemoveMessagesOperation: PostboxCoding {
         }
         encoder.encodeBytes(buffer, forKey: "i")
         encoder.encodeInt32(self.type.rawValue, forKey: "t")
+        if let shadowOperationId = self.shadowOperationId {
+            encoder.encodeString(shadowOperationId, forKey: "shadowOperationId")
+        } else {
+            encoder.encodeNil(forKey: "shadowOperationId")
+        }
     }
 }
 

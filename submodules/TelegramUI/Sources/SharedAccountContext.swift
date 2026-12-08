@@ -380,7 +380,12 @@ public final class SharedAccountContextImpl: SharedAccountContext {
 
         precondition(!testHasInstance)
         testHasInstance = true
-        
+
+        // Softgram step F3: the chat-level delete-for-companion helper (ChatListUI) opens step D's settings screen.
+        SoftgramDeleteChatForCompanionUI.makeSettingsController = { context, peerId, confirmTitle, confirmInfo, completion in
+            return softgramChatLocalCopySettingsController(context: context, peerId: peerId, confirmTitle: confirmTitle, confirmInfo: confirmInfo, deleteSelector: true, completion: completion)
+        }
+
         self.appDelegate = appDelegate
         self.mainWindow = mainWindow
         self.applicationBindings = applicationBindings
@@ -2708,6 +2713,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return ChatRecentActionsController(context: context, peer: peer, adminPeerId: adminPeerId, starsState: starsState)
     }
     
+    public func makeSoftgramLocalCopyViewerController(context: AccountContext, peerId: EnginePeer.Id, title: String, openLiveChat: (() -> Void)?) -> ViewController {
+        return SoftgramLocalCopyViewerController(context: context, peerId: peerId, title: title, openLiveChat: openLiveChat)
+    }
+
     public func presentContactsWarningSuppression(context: AccountContext, present: (ViewController, Any?) -> Void) {
         presentContactsWarningSuppressionImpl(context: context, present: present)
     }

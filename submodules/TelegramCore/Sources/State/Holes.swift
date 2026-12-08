@@ -761,7 +761,7 @@ func historyFillStore(transaction: Transaction, postbox: Postbox, source: FetchM
         if FetchedAnswerAge.isTooOldToStore(answeredAt: answeredAt) {
             var confirmationNote = ""
             if let confirmation = confirmation, let reconciliation = reconciliation {
-                let deletedIds = applyStoredMessageConfirmation(transaction: transaction, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, confirmation: confirmation, versions: reconciliation.versions)
+                let deletedIds = applyStoredMessageConfirmation(transaction: transaction, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, confirmation: confirmation, versions: reconciliation.versions, postbox: postbox)
                 confirmationNote = ", applying only its confirmation (\(deletedIds.count) deleted)"
             }
             Logger.shared.log("fetchMessageHistoryHole", "fetch for \(peerInput) space \(space): the answer is \(Int(FetchedAnswerAge.now() - answeredAt)) s old, older than the record of recent deletions keeps one; storing none of it\(confirmationNote)")
@@ -795,10 +795,11 @@ func historyFillStore(transaction: Transaction, postbox: Postbox, source: FetchM
         }
         for message in answerToStore where message.attributes.contains(where: { $0 is EditedMessageAttribute }) {
             if case let .Id(id) = message.id, let previous = transaction.getMessage(id) {
-                softgramArchivePreviousVersion(transaction: transaction, previous: previous, replacement: message)
+                softgramArchivePreviousVersion(transaction: transaction, previous: previous, replacement: message, postbox: postbox)
             }
         }
         let _ = transaction.addMessages(answerToStore, location: location)
+        softgramChatLocalCopyCapture(transaction: transaction, postbox: postbox, stored: answerToStore)
 
         // A candidate the server answered as gone but written again while the confirmation was in
         // flight is left stored: the newer write wins (`applyStoredMessageConfirmation`). It is not
@@ -806,7 +807,7 @@ func historyFillStore(transaction: Transaction, postbox: Postbox, source: FetchM
         // it asks again; closing over it would show a message the server says is gone for good.
         var reopenedIds: [MessageId] = []
         if let confirmation = confirmation, let reconciliation = reconciliation {
-            applyStoredMessageConfirmation(transaction: transaction, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, confirmation: confirmation, versions: reconciliation.versions)
+            applyStoredMessageConfirmation(transaction: transaction, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, confirmation: confirmation, versions: reconciliation.versions, postbox: postbox)
             reopenedIds = transaction.filterStoredMessageIds(confirmation.missing).filter { closedRange.contains($0.id) }.sorted()
         }
 
@@ -870,7 +871,7 @@ func historyFillStore(transaction: Transaction, postbox: Postbox, source: FetchM
         }
         // A sent message kept for its Cloud id takes it once the fill closed what lay before it (R6).
         if case .direct(_, nil) = peerInput, case .everywhere = space, namespace == Namespaces.Message.Cloud {
-            applyDeferredCloudIds(transaction: transaction)
+            applyDeferredCloudIds(transaction: transaction, postbox: postbox)
         }
 
         updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: peers)

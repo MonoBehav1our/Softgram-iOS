@@ -1404,6 +1404,18 @@ public class Account {
             accountPresenceManager?.refreshAutomaticOffline(source: .scheduledMessageSent)
         }))
         
+        // The server marks the account online when it sends a message, whichever path sent it (scheduled delivery
+        // included), and pushes that status back. Take the account offline again while Ghost Mode requires it.
+        self.managedOperationsDisposable.add((self.postbox.peerView(id: self.peerId)
+        |> map { [weak network = self.network] view -> Bool in
+            return isOnlinePresence(view.peerPresences[view.peerId], now: Int32(clamping: Int64(network?.globalTime ?? Date().timeIntervalSince1970)))
+        }
+        |> distinctUntilChanged).start(next: { [weak accountPresenceManager] isOnline in
+            if isOnline {
+                accountPresenceManager?.refreshAutomaticOffline(source: .ownPresenceOnline)
+            }
+        }))
+
         self.viewTracker = AccountViewTracker(account: self)
         // The core path's follow-ups draw their sources as loading from the first commit on (M7b).
         self.stateManager.setPendingMessageReferences(self.viewTracker.pendingMessageReferences)
@@ -1578,10 +1590,15 @@ public class Account {
             pendingMessageManager?.updatePendingMessageIds(view.ids)
         }))
         
+        if !supplementary {
+            self.managedOperationsDisposable.add(managedSoftgramArchiveStorage(postbox: self.postbox).start())
+            // Step C2: resumes running / expired-paused full-history backfills of local copies and follows mode changes.
+            self.managedOperationsDisposable.add(managedSoftgramChatLocalCopyBackfill(postbox: self.postbox, source: SoftgramChatLocalCopyPostboxBackfillSource.make(accountPeerId: peerId, postbox: self.postbox, network: self.network, stateManager: self.stateManager)).start())
+        }
         self.managedOperationsDisposable.add(managedSecretChatOutgoingOperations(auxiliaryMethods: auxiliaryMethods, postbox: self.postbox, network: self.network, accountPeerId: peerId, mode: .all).start())
         self.managedOperationsDisposable.add(managedCloudChatRemoveMessagesOperations(postbox: self.postbox, network: self.network, stateManager: self.stateManager, mainApp: !supplementary).start())
-        self.managedOperationsDisposable.add(managedAutoremoveMessageOperations(network: self.network, postbox: self.postbox, isRemove: true).start())
-        self.managedOperationsDisposable.add(managedAutoremoveMessageOperations(network: self.network, postbox: self.postbox, isRemove: false).start())
+        self.managedOperationsDisposable.add(managedAutoremoveMessageOperations(network: self.network, postbox: self.postbox, accountId: self.id.int64, isRemove: true).start())
+        self.managedOperationsDisposable.add(managedAutoremoveMessageOperations(network: self.network, postbox: self.postbox, accountId: self.id.int64, isRemove: false).start())
         self.managedOperationsDisposable.add(managedAutoexpireStoryOperations(network: self.network, postbox: self.postbox).start())
         self.managedOperationsDisposable.add(managedPeerTimestampAttributeOperations(network: self.network, postbox: self.postbox).start())
         self.managedOperationsDisposable.add(managedPendingWalletTransferMessages(postbox: self.postbox).start())

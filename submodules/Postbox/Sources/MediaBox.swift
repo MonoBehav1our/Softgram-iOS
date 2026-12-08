@@ -636,6 +636,141 @@ public final class MediaBox {
         self.resourceStorageAccess.resume(id.stringRepresentation)
     }
 
+    /// Opens a completed resource before a queued purge unlinks it. The returned reader owns
+    /// its descriptor and can be consumed off the data queue without making a plaintext file.
+    /// A caller must treat a missing reader or short read as an incomplete capture.
+    public func openCompleteResourceForShadow(_ id: MediaResourceId) -> MediaBoxFileReader? {
+        assert(self.dataQueue.isCurrent())
+        var result: MediaBoxFileReader?
+        let admitted = self.resourceStorageAccess.performNow(id.stringRepresentation) {
+            if case let .reader(reader) = self.encryption.openReader(path: self.storePathsForId(id).complete) {
+                result = reader
+            }
+        }
+        return admitted ? result : nil
+    }
+
+    /// Take a constant-time hard link to a finished cache file on the data queue, before a queued
+    /// purge can unlink it. The caller must delete the staged link after background processing.
+    public func stageCompleteResourceForShadow(_ id: MediaResourceId, stagedPath: String, requireEncryption: Bool) -> Bool {
+        var staged = false
+        let admitted = self.resourceStorageAccess.performNow(id.stringRepresentation) {
+            let source = self.storePathsForId(id).complete
+            guard case let .reader(reader) = self.encryption.openReader(path: source),
+                  !requireEncryption || reader.isEncrypted else { return }
+            staged = link(source, stagedPath) == 0
+        }
+        return admitted && staged
+    }
+
+    /// Reads an owned shadow file through the same encryption layer as its source.
+    /// Callers must validate the path and its ownership; this does not register cache data.
+    public func shadowResourceContentSize(path: String) -> Int64? {
+        guard case let .reader(reader) = self.encryption.openReader(path: path) else { return nil }
+        return reader.contentSize
+    }
+
+    /// Copy the staged link on a background queue, retaining the MediaBox encryption format.
+    public func finishShadowResource(stagedPath: String, destinationPath: String, requireEncryption: Bool) -> Bool {
+        guard case let .reader(reader) = self.encryption.openReader(path: stagedPath) else { return false }
+        let temporaryPath = destinationPath + "." + UUID().uuidString + ".shadowtmp"
+        defer { try? FileManager.default.removeItem(atPath: temporaryPath) }
+        let copied: Bool
+        if reader.isEncrypted {
+            copied = (try? FileManager.default.copyItem(atPath: stagedPath, toPath: temporaryPath)) != nil
+        } else if let cipher = self.encryption.cipher() {
+            copied = self.encryption.encryptFile(from: stagedPath, to: temporaryPath, cipher: cipher)
+        } else if !requireEncryption {
+            copied = (try? FileManager.default.copyItem(atPath: stagedPath, toPath: temporaryPath)) != nil
+        } else {
+            copied = false
+        }
+        guard copied, case let .reader(result) = self.encryption.openReader(path: temporaryPath),
+              result.contentSize == reader.contentSize, (!requireEncryption || result.isEncrypted) else { return false }
+        return rename(temporaryPath, destinationPath) == 0
+    }
+
+    /// Copies a complete local resource outside the cache before a deletion can purge it.
+    /// The caller owns the destination and must account for its lifecycle. The copy is never
+    /// registered as a cache path, so a later forced resource purge cannot remove it.
+    public func copyCompleteResourceToShadow(_ id: MediaResourceId, destinationPath: String, requireEncryption: Bool) -> Bool {
+        var saved = false
+        let admitted = self.resourceStorageAccess.performNow(id.stringRepresentation) {
+            let source = self.storePathsForId(id).complete
+            guard case let .reader(reader) = self.encryption.openReader(path: source) else { return }
+            let temporaryPath = destinationPath + "." + UUID().uuidString + ".shadowtmp"
+            defer { try? FileManager.default.removeItem(atPath: temporaryPath) }
+            var copied = false
+            if reader.isEncrypted {
+                do {
+                    try FileManager.default.copyItem(atPath: source, toPath: temporaryPath)
+                    copied = true
+                } catch {
+                    copied = false
+                }
+            } else if let cipher = self.encryption.cipher() {
+                copied = self.encryption.encryptFile(from: source, to: temporaryPath, cipher: cipher)
+            } else if !requireEncryption {
+                do {
+                    try FileManager.default.copyItem(atPath: source, toPath: temporaryPath)
+                    copied = true
+                } catch {
+                    copied = false
+                }
+            }
+            if copied, case let .reader(copy) = self.encryption.openReader(path: temporaryPath), copy.contentSize == reader.contentSize, (!requireEncryption || copy.isEncrypted) {
+                saved = rename(temporaryPath, destinationPath) == 0
+            }
+        }
+        return admitted && saved
+    }
+
+    /// Restores a previously copied resource without overwriting an existing live resource.
+    /// A shadow copy encrypted with another key is rejected by openReader.
+    public func restoreResourceFromShadow(_ id: MediaResourceId, sourcePath: String) -> Bool {
+        var restored = false
+        let admitted = self.resourceStorageAccess.performNow(id.stringRepresentation) {
+            let destination = self.storePathsForId(id).complete
+            guard case let .reader(reader) = self.encryption.openReader(path: sourcePath) else { return }
+            if FileManager.default.fileExists(atPath: destination) {
+                if case let .reader(existing) = self.encryption.openReader(path: destination) {
+                    restored = existing.contentSize == reader.contentSize
+                }
+                return
+            }
+            let temporaryPath = destination + "." + UUID().uuidString + ".shadowtmp"
+            defer { try? FileManager.default.removeItem(atPath: temporaryPath) }
+            var copied = false
+            if !reader.isEncrypted, let cipher = self.encryption.writeCipher() {
+                copied = self.encryption.encryptFile(from: sourcePath, to: temporaryPath, cipher: cipher)
+            } else {
+                do {
+                    try FileManager.default.copyItem(atPath: sourcePath, toPath: temporaryPath)
+                    copied = true
+                } catch {
+                    copied = false
+                }
+            }
+            if copied, case let .reader(copy) = self.encryption.openReader(path: temporaryPath), copy.contentSize == reader.contentSize {
+                restored = link(temporaryPath, destination) == 0
+            }
+        }
+        if admitted && restored {
+            // Existing subscribers may already be watching a remote resource. The file is
+            // installed outside the fetch context, so publish its new status explicitly.
+            // Recheck on the status queue: a purge may have removed it after the copy.
+            self.statusQueue.async {
+                guard case .reader = self.encryption.openReader(path: self.storePathsForId(id).complete),
+                      let context = self.statusContexts[id], context.status != .Local else { return }
+                context.status = .Local
+                for subscriber in context.subscribers.copyItems() {
+                    subscriber(.Local)
+                }
+            }
+        }
+        return admitted && restored
+    }
+
     public func storeResourceData(_ id: MediaResourceId, data: Data, synchronous: Bool = false) {
         let lease = self.resourceStorageAccess.lease(id.stringRepresentation)
         let begin = {

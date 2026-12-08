@@ -349,7 +349,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                 Logger.shared.log("State", "account reset: kept the stored messages above the tops of \(keptAboveTop.sorted()) (channels, and private chats or basic groups with the account's stored pts past the reset's)")
             }
             if !ghostTail.isEmpty {
-                let deletedIds = deleteStoredMessagesAsReceivedDeletion(transaction: transaction, mediaBox: postbox.mediaBox, ids: ghostTail)
+                let deletedIds = deleteStoredMessagesAsReceivedDeletion(transaction: transaction, mediaBox: postbox.mediaBox, ids: ghostTail, postbox: postbox)
                 Logger.shared.log("State", "account reset: deleted \(deletedIds.count) stored message(s) above the fetched top messages")
                 // Its tops were stored while their tails still were, so `.UpperHistoryBlock` cleared no hole above them;
                 // with nothing stored above a top now, the holes from it up go as its store would have removed them (a
@@ -646,7 +646,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                     let confirmation = (confirmStoredMessages(accountPeerId: accountPeerId, postbox: postbox, source: .network(network), ids: kept.ids)
                     |> mapToSignal { confirmation -> Signal<Void, NoError> in
                         return postbox.transaction { transaction -> Void in
-                            let deletedIds = applyStoredMessageConfirmation(transaction: transaction, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, confirmation: confirmation, versions: kept.versions)
+                            let deletedIds = applyStoredMessageConfirmation(transaction: transaction, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, confirmation: confirmation, versions: kept.versions, postbox: postbox)
                             if !deletedIds.isEmpty {
                                 Logger.shared.log("State", "account reset: deleted \(deletedIds.count) kept message(s) the server no longer has")
                             }

@@ -20,6 +20,7 @@ final class PeerInfoInteraction {
     let setCustomPhoto: () -> Void
     let resetCustomPhoto: () -> Void
     let openAddContact: () -> Void
+    let openSoftgramLocalCopySettings: (EnginePeer.Id) -> Void
     let updateBlocked: (Bool) -> Void
     let openReport: (PeerInfoReportType) -> Void
     let openDeleteReaction: (EngineMessage.Id) -> Void
@@ -103,6 +104,7 @@ final class PeerInfoInteraction {
         resetCustomPhoto: @escaping () -> Void,
         openChat: @escaping (EnginePeer.Id?) -> Void,
         openAddContact: @escaping () -> Void,
+        openSoftgramLocalCopySettings: @escaping (EnginePeer.Id) -> Void,
         updateBlocked: @escaping (Bool) -> Void,
         openReport: @escaping (PeerInfoReportType) -> Void,
         openDeleteReaction: @escaping (EngineMessage.Id) -> Void,
@@ -185,6 +187,7 @@ final class PeerInfoInteraction {
         self.resetCustomPhoto = resetCustomPhoto
         self.openChat = openChat
         self.openAddContact = openAddContact
+        self.openSoftgramLocalCopySettings = openSoftgramLocalCopySettings
         self.updateBlocked = updateBlocked
         self.openReport = openReport
         self.openDeleteReaction = openDeleteReaction

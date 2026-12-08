@@ -672,20 +672,7 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
     }
     
     override public func accessibilityActivate() -> Bool {
-        guard let item = self.item else {
-            return false
-        }
-        if !item.enabled {
-            return false
-        }
-        if let switchNode = self.switchNode as? IconSwitchNode {
-            switchNode.isOn = !switchNode.isOn
-            item.updated(switchNode.isOn)
-        } else if let switchNode = self.switchNode as? SwitchNode {
-            switchNode.isOn = !switchNode.isOn
-            item.updated(switchNode.isOn)
-        }
-        return true
+        return self.activateArea.activate?() ?? false
     }
     
     override public func setHighlighted(_ highlighted: Bool, at point: CGPoint, animated: Bool) {

@@ -74,7 +74,7 @@ func sentMessageReferenceId(transaction: Transaction, messageId: MessageId) -> M
 /// Gives every sending copy kept for its Cloud id the id once its gap has filled, lowest id first (an album in order):
 /// at the end of every replay and of every history fill. A chat that stores the id already (the difference brought the
 /// message) has the copy merged into it, as a send answered after its message arrived is.
-func applyDeferredCloudIds(transaction: Transaction) {
+func applyDeferredCloudIds(transaction: Transaction, postbox: Postbox? = nil) {
     var kept: [(MessageId, DeferredCloudIdMessageAttribute)] = []
     for id in transaction.getMessageIdsWithLocalTag(.DeferredCloudId) {
         guard let message = transaction.getMessage(id), let attribute = message.attributes.first(where: { $0 is DeferredCloudIdMessageAttribute }) as? DeferredCloudIdMessageAttribute else {
@@ -83,10 +83,17 @@ func applyDeferredCloudIds(transaction: Transaction) {
         kept.append((id, attribute))
     }
     kept.sort(by: { $0.1.id < $1.1.id })
+    var promoted: [MessageId] = []
+    defer {
+        if let postbox {
+            softgramChatLocalCopyCapture(transaction: transaction, postbox: postbox, ids: promoted)
+        }
+    }
     for (id, attribute) in kept {
         guard sentMessageCloudIdIsInPlace(transaction: transaction, peerId: id.peerId, cloudId: attribute.id, ptsBefore: attribute.pts) else {
             continue
         }
+        promoted.append(MessageId(peerId: id.peerId, namespace: Namespaces.Message.Cloud, id: attribute.id))
         transaction.updateMessage(id, update: { current in
             var localTags = current.localTags
             localTags.remove(.DeferredCloudId)

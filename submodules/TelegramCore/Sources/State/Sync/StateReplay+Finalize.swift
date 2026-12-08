@@ -359,7 +359,7 @@ extension ReplayContext {
             inner: while true {
                 let keychain = (transaction.getPeerChatState(peerId) as? SecretChatState)?.keychain
                 if processSecretChatIncomingEncryptedOperations(transaction: transaction, peerId: peerId) {
-                    let processResult = processSecretChatIncomingDecryptedOperations(encryptionProvider: encryptionProvider, mediaBox: mediaBox, transaction: transaction, peerId: peerId)
+                    let processResult = processSecretChatIncomingDecryptedOperations(encryptionProvider: encryptionProvider, mediaBox: mediaBox, transaction: transaction, peerId: peerId, postbox: postbox)
                     if !processResult.addedMessages.isEmpty {
                         let currentInclusion = transaction.getPeerChatListInclusion(peerId)
                         if let groupId = currentInclusion.groupId, groupId == Namespaces.PeerGroup.archive, !keepArchivedUnmuted {
@@ -371,6 +371,7 @@ extension ReplayContext {
                                 }
                             }
                         }
+                        softgramChatLocalCopyCapture(transaction: transaction, postbox: postbox, stored: processResult.addedMessages)
                         for message in processResult.addedMessages {
                             if case let .Id(id) = message.id {
                                 addedSecretMessageIds.append(id)
@@ -531,7 +532,7 @@ extension ReplayContext {
     
     /// Gives each sent message kept for its Cloud id the id once this replay stored what lay before it (R6).
     func applySentMessagesCloudIds() {
-        applyDeferredCloudIds(transaction: transaction)
+        applyDeferredCloudIds(transaction: transaction, postbox: postbox)
     }
 
     /// Requests a chat folder sync when an operation asked for one or could not apply a folder change.

@@ -365,6 +365,69 @@ public extension TelegramEngine {
             return _internal_deleteMessagesInteractively(account: self.account, messageIds: messageIds, type: type, deleteAllInGroup: deleteAllInGroup)
         }
 
+        /// Call only after every selected message has been durably archived. Currently accepts
+        /// text-only messages with matching full snapshots; media is not yet supported.
+        /// A non-nil ID means queued, not confirmed; observe it until a terminal status arrives.
+        public func enqueueShadowDeletion(peerId: PeerId, messageIds: [MessageId]) -> Signal<String?, NoError> {
+            return _internal_enqueueShadowDeletion(account: self.account, peerId: peerId, messageIds: messageIds)
+        }
+
+        public func shadowDeletionStatus(operationId: String) -> Signal<ShadowDeletionStatus?, NoError> {
+            return _internal_observeShadowDeletion(postbox: self.account.postbox, operationId: operationId)
+        }
+
+        public func shadowDeletions(peerId: PeerId) -> Signal<[ShadowDeletionStatus], NoError> {
+            return _internal_observeShadowDeletions(postbox: self.account.postbox, peerId: peerId)
+        }
+
+        /// Per-chat local copy policy (default: disabled). Not yet used by deletion or UI.
+        public func chatLocalCopyPolicy(peerId: PeerId) -> Signal<SoftgramChatLocalCopyPolicy, NoError> {
+            return _internal_chatLocalCopyPolicy(postbox: self.account.postbox, peerId: peerId)
+        }
+
+        public func setChatLocalCopyPolicy(peerId: PeerId, policy: SoftgramChatLocalCopyPolicy) -> Signal<Never, NoError> {
+            return _internal_setChatLocalCopyPolicy(postbox: self.account.postbox, peerId: peerId, policy: policy)
+        }
+
+        /// Policy plus size ledger (total and per-kind breakdown), updated live.
+        public func chatLocalCopyState(peerId: PeerId) -> Signal<SoftgramChatLocalCopyState, NoError> {
+            return _internal_observeChatLocalCopy(postbox: self.account.postbox, peerId: peerId)
+        }
+
+        /// Peers whose copy policy is enabled, updated live.
+        public func chatLocalCopyEnabledPeerIds() -> Signal<[PeerId], NoError> {
+            return _internal_observeEnabledChatLocalCopyPeerIds(postbox: self.account.postbox)
+        }
+
+        /// The peer's continuous local copy, oldest first (timestamp, namespace, id), updated live. `offset`/`limit` window the list.
+        public func chatLocalCopyMessages(peerId: PeerId, offset: Int = 0, limit: Int? = nil) -> Signal<[SoftgramChatLocalCopyMessage], NoError> {
+            return _internal_chatLocalCopyMessages(postbox: self.account.postbox, peerId: peerId, offset: offset, limit: limit)
+        }
+
+        public func chatLocalCopyMessageCount(peerId: PeerId) -> Signal<Int, NoError> {
+            return _internal_chatLocalCopyMessageCount(postbox: self.account.postbox, peerId: peerId)
+        }
+
+        /// Alert state for the chat title: low device space or size limit reached (none when saving is fine).
+        public func chatLocalCopySpaceStatus(peerId: PeerId) -> Signal<SoftgramChatLocalCopySpaceStatus, NoError> {
+            return _internal_chatLocalCopySpaceStatus(postbox: self.account.postbox, peerId: peerId)
+        }
+
+        /// Re-tries attachments that are unavailable or were skipped, with the current policy.
+        public func retryChatLocalCopyAttachments(peerId: PeerId) -> Signal<Never, NoError> {
+            return _internal_retryChatLocalCopyAttachments(postbox: self.account.postbox, peerId: peerId)
+        }
+
+        /// Full-history backfill progress of the peer's copy (phase, pause reason, oldest message reached), updated live.
+        public func chatLocalCopyBackfillStatus(peerId: PeerId) -> Signal<SoftgramChatLocalCopyBackfillStatus, NoError> {
+            return _internal_chatLocalCopyBackfillStatus(postbox: self.account.postbox, peerId: peerId)
+        }
+
+        /// Restarts a paused, failed or complete backfill while the mode is full (keeps every saved record).
+        public func restartChatLocalCopyBackfill(peerId: PeerId) -> Signal<Never, NoError> {
+            return _internal_restartChatLocalCopyBackfill(postbox: self.account.postbox, peerId: peerId)
+        }
+
         public func clearHistoryInteractively(peerId: PeerId, threadId: Int64?, type: InteractiveHistoryClearingType) -> Signal<Void, NoError> {
             return _internal_clearHistoryInteractively(postbox: self.account.postbox, peerId: peerId, threadId: threadId, type: type)
         }

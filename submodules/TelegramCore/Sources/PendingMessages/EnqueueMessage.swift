@@ -920,7 +920,8 @@ public func resendMessages(account: Account, messageIds: [MessageId]) -> Signal<
 }
 
 func markGhostModeChatReadOnAction(transaction: Transaction, account: Account, peerId: PeerId, threadId: Int64?) {
-    guard SoftgramSettings.currentGhostMode.contains([.enabled, .messageReads, .readOnActions]), peerId != account.peerId else {
+    let ghostMode = SoftgramSettings.currentGhostMode
+    guard ghostMode.contains([.enabled, .messageReads, .readOnActions]), !ghostMode.contains(.delayedSend), peerId != account.peerId else {
         return
     }
     if let threadId {

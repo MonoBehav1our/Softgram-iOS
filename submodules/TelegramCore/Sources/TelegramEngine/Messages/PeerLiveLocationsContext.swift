@@ -155,7 +155,7 @@ func _internal_refreshLiveLocationMessages(postbox: Postbox, network: Network, a
                         return message.withUpdatedAttributes(attributes)
                     }
                 }
-                applyStoredMessageConfirmation(transaction: transaction, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, confirmation: confirmation, versions: versions)
+                applyStoredMessageConfirmation(transaction: transaction, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, confirmation: confirmation, versions: versions, postbox: postbox)
             }
         }
     }

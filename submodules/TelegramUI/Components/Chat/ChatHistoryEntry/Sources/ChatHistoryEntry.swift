@@ -162,6 +162,9 @@ public enum ChatHistoryEntry: Identifiable, Comparable {
                         if lhsMessage.stableVersion != rhsMessage.stableVersion {
                             return false
                         }
+                        if (lhsMessage.attributes.first(where: { $0 is ShadowDeletionDisplayAttribute }) as? ShadowDeletionDisplayAttribute)?.statusText != (rhsMessage.attributes.first(where: { $0 is ShadowDeletionDisplayAttribute }) as? ShadowDeletionDisplayAttribute)?.statusText {
+                            return false
+                        }
                         
                         if lhsMessage.peers.count != rhsMessage.peers.count {
                             return false
@@ -243,6 +246,9 @@ public enum ChatHistoryEntry: Identifiable, Comparable {
                             return false
                         }
                         if lhsMessage.stableVersion != rhsMessage.stableVersion {
+                            return false
+                        }
+                        if (lhsMessage.attributes.first(where: { $0 is ShadowDeletionDisplayAttribute }) as? ShadowDeletionDisplayAttribute)?.statusText != (rhsMessage.attributes.first(where: { $0 is ShadowDeletionDisplayAttribute }) as? ShadowDeletionDisplayAttribute)?.statusText {
                             return false
                         }
                         if lhsMessage.media.count != rhsMessage.media.count {

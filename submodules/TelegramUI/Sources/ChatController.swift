@@ -395,6 +395,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     let botCallbackAlertMessage = Promise<String?>(nil)
     var botCallbackAlertMessageDisposable: Disposable?
+    /// Softgram: drives the local copy notice under the chat title.
+    var softgramLocalCopyNoticeDisposable: Disposable?
     
     var selectMessagePollOptionDisposables: DisposableDict<MessageId>?
     var selectPollOptionFeedback: HapticFeedback?
@@ -961,6 +963,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         let controllerInteraction = ChatControllerInteraction(openMessage: { [weak self] message, params in
             guard let self, self.isNodeLoaded, let message = self.chatDisplayNode.historyNode.messageInCurrentHistoryView(message.id)?._asMessage() else {
                 return false
+            }
+            if message.id.namespace == Namespaces.Message.SoftgramArchived {
+                self.openSoftgramArchivedMessage(id: message.id, stableId: message.stableId)
+                return true
             }
             if let request = walletTonConnectRequestRoute(message: EngineMessage(message), accountPeerId: self.context.account.peerId) {
                 guard WalletConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isAvailable else {
@@ -1623,7 +1629,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 chatFilterTag = value
             }
             
-            var standalone = false
+            // Archived messages are synthetic and cannot be loaded by ID from the server-backed history.
+            var standalone = message.id.namespace == Namespaces.Message.SoftgramArchived
             if case .customChatContents = self.chatLocation {
                 standalone = true
             }
@@ -2484,7 +2491,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 }
             }
 
-            let isSecret = strongSelf.presentationInterfaceState.copyProtectionEnabled || strongSelf.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
+            let isSecret = strongSelf.presentationInterfaceState.copyProtectionEnabled
             let pinchController = makePinchController(sourceNode: sourceNode, disableScreenshots: isSecret, getContentAreaInScreenSpace: {
                 guard let strongSelf = self else {
                     return CGRect()
@@ -6544,6 +6551,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
         self.reloadChatLocation(chatLocation: self.chatLocation, chatLocationContextHolder: self.chatLocationContextHolder, historyNode: self.chatDisplayNode.historyNode, apply: { $0(nil) })
         
+        self.startSoftgramLocalCopyNotice()
+
         self.botCallbackAlertMessageDisposable = (self.botCallbackAlertMessage.get()
         |> deliverOnMainQueue).startStrict(next: { [weak self] message in
                 if let strongSelf = self {
@@ -7026,6 +7035,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.clearCacheDisposable?.dispose()
         self.bankCardDisposable?.dispose()
         self.botCallbackAlertMessageDisposable?.dispose()
+        self.softgramLocalCopyNoticeDisposable?.dispose()
         self.selectMessagePollOptionDisposables?.dispose()
         for (_, info) in self.contextQueryStates {
             info.1.dispose()
@@ -7737,19 +7747,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     // display node reparented and its layout updated, so viewDidAppear never runs for it.
     private func setupScreenCaptureDetectionIfNeeded() {
         if case let .peer(peerId) = self.chatLocation, self.screenCaptureManager == nil {
-            if peerId.namespace == Namespaces.Peer.SecretChat {
-                self.screenCaptureManager = ScreenCaptureDetectionManager(check: { [weak self] in
-                    // Returning false keeps the screen-recording poll alive until the chat is actually
-                    // visible in the foreground, so a recording started behind a covering screen or while
-                    // backgrounded is still reported once the chat comes into view.
-                    if let strongSelf = self, strongSelf.isApplicationInForegroundValue, strongSelf.traceVisibility() {
-                        let _ = strongSelf.context.engine.messages.addSecretChatMessageScreenshot(peerId: peerId).startStandalone()
-                        return true
-                    } else {
-                        return false
-                    }
-                })
-            } else if peerId.isTelegramNotifications {
+            if peerId.isTelegramNotifications {
                 self.screenCaptureManager = ScreenCaptureDetectionManager(check: { [weak self] in
                     if let strongSelf = self, strongSelf.traceVisibility() {
                         let loginCodeRegex = try? NSRegularExpression(pattern: "\\b\\d{5,7}\\b", options: [])

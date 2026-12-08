@@ -70,7 +70,13 @@ private func withTakenOperation(postbox: Postbox, peerId: PeerId, tagLocalIndex:
 func managedCloudChatRemoveMessagesOperations(postbox: Postbox, network: Network, stateManager: AccountStateManager, mainApp: Bool = true) -> Signal<Void, NoError> {
     if mainApp && stateManager.usesLeanSyncCore {
         return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .cloudRemove, runner: SyncCoreOutboxRunner(pick: .oldest, run: { transaction, entries, _, attempt in
-            guard let entry = entries.first, let peer = transaction.getPeer(entry.peerId) else {
+            guard let entry = entries.first else {
+                return .complete()
+            }
+            guard let peer = transaction.getPeer(entry.peerId) else {
+                if let operation = entry.contents as? CloudChatRemoveMessagesOperation, let id = operation.shadowOperationId {
+                    ShadowDeletionTracking.update(transaction: transaction, id: id, state: .failed)
+                }
                 return .complete()
             }
             if let operation = entry.contents as? CloudChatRemoveMessagesOperation {
@@ -102,6 +108,9 @@ func managedCloudChatRemoveMessagesOperations(postbox: Postbox, network: Network
                             if let peer = transaction.getPeer(entry.peerId) {
                                 return removeMessages(postbox: postbox, network: network, stateManager: stateManager, peer: peer, operation: operation)
                             } else {
+                                if let id = operation.shadowOperationId {
+                                    ShadowDeletionTracking.update(transaction: transaction, id: id, state: .failed)
+                                }
                                 return .complete()
                             }
                         } else if let operation = entry.contents as? CloudChatRemoveChatOperation {
@@ -143,6 +152,9 @@ func managedCloudChatRemoveMessagesOperations(postbox: Postbox, network: Network
 }
 
 private func removeMessages(postbox: Postbox, network: Network, stateManager: AccountStateManager, peer: Peer, operation: CloudChatRemoveMessagesOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
+    if let id = operation.shadowOperationId {
+        return removeShadowMessages(postbox: postbox, network: network, stateManager: stateManager, peer: peer, operation: operation, id: id, once: once)
+    }
     var isScheduled = false
     var isQuickReply = false
     for id in operation.messageIds {
@@ -270,6 +282,84 @@ private func removeMessages(postbox: Postbox, network: Network, stateManager: Ac
             |> then(partSignal)
         }
         return signal
+    }
+}
+
+/// A separate path avoids the legacy loop's error swallowing: only an actual successful RPC may
+/// advance a batch, and the persisted progress is committed before the next request is sent.
+private func removeShadowMessages(postbox: Postbox, network: Network, stateManager: AccountStateManager, peer: Peer, operation: CloudChatRemoveMessagesOperation, id: String, once: SyncCoreOutboxAttempt?) -> Signal<Void, NoError> {
+    func run(_ index: Int) -> Signal<Void, NoError> {
+        guard index < operation.messageIds.count else { return .complete() }
+        return send(index)
+    }
+    func send(_ index: Int) -> Signal<Void, NoError> {
+        let next = min(index + 100, operation.messageIds.count)
+        let batch = Array(operation.messageIds[index ..< next])
+        let ids = batch.map { $0.id }
+        let request: Signal<Api.messages.AffectedMessages, MTRpcError>
+        if peer.id.namespace == Namespaces.Peer.CloudChannel {
+            guard let inputChannel = apiInputChannel(peer) else {
+                return postbox.transaction { transaction in
+                    ShadowDeletionTracking.update(transaction: transaction, id: id, state: .failed)
+                }
+            }
+            request = network.request(Api.functions.channels.deleteMessages(channel: inputChannel, id: ids))
+        } else {
+            request = network.request(Api.functions.messages.deleteMessages(flags: 1, id: ids))
+        }
+        // The legacy retry helper resubscribes to its input. Include validation in that
+        // input so a transient failure cannot bypass the durable-copy check on retry.
+        let guardedRequest = postbox.transaction { transaction -> Bool in
+            guard let status = ShadowDeletionTracking.read(transaction: transaction, id: id),
+                  ShadowDeletionTracking.canExecute(status: status, peerId: peer.id, operation: operation),
+                  status.completedCount == index,
+                  ShadowDeletionTracking.retainedCopiesAreValid(transaction: transaction, mediaBox: postbox.mediaBox, status: status, batch: batch) else {
+                ShadowDeletionTracking.update(transaction: transaction, id: id, state: .failed)
+                return false
+            }
+            return true
+        }
+        |> castError(MTRpcError.self)
+        |> mapToSignal { valid -> Signal<Api.messages.AffectedMessages?, MTRpcError> in
+            return valid ? (request |> map { Optional($0) }) : .single(nil)
+        }
+        return requestRetryingTransientErrors(guardedRequest, once: once, logTag: "ShadowDeletion", describe: { "delete messages" })
+        |> `catch` { _ -> Signal<Api.messages.AffectedMessages?, NoError> in .single(nil) }
+        |> mapToSignal { result -> Signal<Void, NoError> in
+            guard let result else {
+                return postbox.transaction { transaction in
+                    ShadowDeletionTracking.update(transaction: transaction, id: id, state: .failed)
+                }
+            }
+            switch result {
+            case let .affectedMessages(data):
+                if peer.id.namespace == Namespaces.Peer.CloudChannel {
+                    stateManager.addUpdateGroups([.updateChannelPts(channelId: peer.id.id._internalGetInt64Value(), pts: data.pts, ptsCount: data.ptsCount)])
+                } else {
+                    stateManager.addUpdateGroups([.updatePts(pts: data.pts, ptsCount: data.ptsCount)])
+                }
+            }
+            return postbox.transaction { transaction in
+                let applied = ShadowDeletionTracking.acknowledge(transaction: transaction, mediaBox: postbox.mediaBox, id: id, batch: batch, completedCount: next)
+                if !applied {
+                    ShadowDeletionTracking.update(transaction: transaction, id: id, state: .failed)
+                }
+                return applied
+            } |> mapToSignal { applied -> Signal<Void, NoError> in
+                return applied ? run(next) : .complete()
+            }
+        }
+    }
+    return postbox.transaction { transaction in
+        return ShadowDeletionTracking.read(transaction: transaction, id: id)
+    } |> mapToSignal { status -> Signal<Void, NoError> in
+        guard let status, status.state == .pending else { return .complete() }
+        guard ShadowDeletionTracking.canExecute(status: status, peerId: peer.id, operation: operation) else {
+            return postbox.transaction { transaction in
+                ShadowDeletionTracking.update(transaction: transaction, id: id, state: .failed)
+            }
+        }
+        return run(status.completedCount)
     }
 }
 

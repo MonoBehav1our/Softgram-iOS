@@ -984,11 +984,71 @@ adds `.gapWait` at `.last`, and `(.applyThenPoll, _)`, `(.discard, _)`, `(_, not
 
 ### The replay
 
-Softgram records received cloud-message text and captions in a local per-account archive. Replay writes the
-snapshot before the original server deletion or edit. Confirmed history deletions, validated edits and newly
-fetched edit dates use the same archive helpers. These records are outside the message history table, so they
-do not count toward read state, holes or sync. The archive excludes restricted content, protected chats,
-self-destructing messages and view-once messages, and it stores no media resources.
+Softgram's work-in-progress archive records eligible incoming and outgoing cloud-message text and captions on
+received deletion. Replay writes the snapshot before the original server deletion or edit. Confirmed history
+deletions, validated edits and newly fetched edit dates use the same archive helpers. These records are outside the
+message history table, so they do not count toward read state, holes or sync. The current deletion archive excludes
+restricted content, protected chats, self-destructing messages and view-once messages. Available image and file
+resources are captured asynchronously outside the MediaBox cache, but missing resources and unsupported media can
+make a snapshot incomplete. Notification deletion transactions also pass their Postbox to the archive helper,
+so available full messages schedule attachment capture before later cache cleanup, including media without captions.
+The staging and cache purge share MediaBox's serial data queue; background copying finishes from retained links.
+A staging-directory failure clears only its matching attempt marker and leaves an incomplete snapshot.
+Deletion progress uses explicit fixed-width integer and keyed string coding for Postbox; unknown states are rejected.
+Notification snapshots can contain only a preview. Real messages are archived before restoring missing push
+previews, so temporary messages used to allocate stable IDs never overwrite the preview provenance flag.
+
+Ordinary archive records now carry optional presentation metadata (entities, author/peer information, forwarding,
+grouping, supported reply/quote attributes and a shallow available reply-text snapshot). Legacy text-only records
+still decode. Synthetic history uses the saved metadata and adjusts UTF-16 entity ranges for a status prefix. It never
+inserts these messages back into live history. Protected/restricted/ephemeral reply targets are excluded as well.
+
+Edit history observes authored text, formatting and attachment changes, not merely a new edit date. Every new version
+has an independent ID and media generation. All production edit paths pass their Postbox so resources are staged
+before replacement, including captionless files. File/image graphs include previews, video representations,
+thumbnails, covers and alternatives; ordinary webpage image/file previews are included. Inline custom-emoji files
+are retained separately from visible attachments. Missing referenced files and known-size mismatches remain
+incomplete. Unsupported page/story/embedded content is not represented as a complete offline copy. No new automatic
+network download or whole-chat mirroring is introduced here.
+
+Capture publication checks both the owning record/revision and attempt ID in one Postbox transaction. Repeated
+deletions retain an existing published/pending generation. A removed revision cannot be recreated by late capture.
+Local message removal returns both its deleted-message and edit generations for isolated cleanup. Removing saved edit
+history leaves the live message alone, suppresses re-saving those versions, and still permits distinct later edits.
+Opening an archived attachment validates that the copy still exists and restores only its generation on a worker
+queue; failed restoration reports unavailable instead of substituting the current live file. The edit-history list
+loads attachment bytes only when opened, while its inline emoji restoration can run independently.
+
+Ordinary storage inventory reads the authoritative item-cache collection, including unindexed legacy rows,
+revision-only messages and every distinct deleted/edit media generation. The old lazy index is a change signal,
+not proof of coverage. Strict bounded Postbox envelope validation, ownership checks, checked size arithmetic and
+filesystem traversal reject ambiguous data; symlinks are not followed. Size means encoded logical payload and file
+lengths, not SQLite/WAL allocation or total device disk usage. Orphan/staging/temporary files, control records and
+other archive types (including secret-vault files) are counted separately as retained data and are not auto-deleted.
+
+The main account observes archive/settings changes and removes oldest ordinary copies when the configured budget
+is exceeded; Unlimited disables eviction. Pending remote deletions and legacy secret records are pinned. Any pending
+ordinary media capture pauses automatic eviction to avoid charging transient staged copies against unrelated data.
+A retained-only or pinned archive can remain above its limit. Failed deletion status changes wake maintenance again.
+Inventory/selection/removal share one Postbox transaction with media publication. Exact immutable file generations
+are journaled before metadata removal; committed unlinks finish on a worker queue and are retried from that journal
+on the next launch/change. A pending cleanup batch blocks further eviction. Physical cleanup failures retain the
+journal. Unassigned files are counted but not guessed to be safe to remove; interrupted captures without a completion
+can remain pinned pending a future reconciliation policy.
+
+Per-chat/all ordinary cleanup includes legacy copies and optionally a before-date cutoff. The cutoff selects whole
+message/revision groups by their oldest saved message/version timestamp, not individual versions within a group.
+Attachments-only cleanup retains saved text, revision identity and ordinary formatting. A backward-compatible persisted
+`mediaRemoved` marker preserves the original generation identity, drops attachment descriptors/embedded thumbnails and
+associated-media payloads, and prevents restoration, opening or rendering through either the removed generation or
+legacy nil-generation cache. Rich-text media/custom emoji are not rendered in this state; plain text and other text
+entities remain. Opaque rich-text metadata can remain stored and counted in record size; removal does not decode it. Full manual cleanup retains the existing per-message suppression policy; automatic eviction of edit-only
+records allows later versions to be saved. Neither batch path decodes opaque stored media/attributes to fingerprint
+records during background cleanup. Structural validation of opaque Postbox payloads does not certify every media
+constructor's semantic requirements. Scoped notification previews are cleared for full cleanup, except pending
+remote deletions. Shared media generations still
+owned by a deleted copy survive removal of edit history. Stats refresh after physical cleanup. Preserve-before-delete
+remains disabled until complete durable capture and actual server acknowledgement are reliable.
 
 `FinalStateReplayer` (no reference to the manager or the network) is the only caller of `replayFinalState`; it logs
 "replayFinalState took ...s" above 1 s and records the deleted ids in `messagesRemovedContext`. `Impl.replayer` builds a
@@ -1862,6 +1922,13 @@ path; deletions, viewed stories, peer stories and drafts also in
 the share extension and Siri). A loop takes the oldest entry of a peer (or of the global queue), sends it, and removes it
 when its request ends. On the core path the outbox's machine runs the main app's loops (M6b, "The core path" above).
 M6's decision 0 fixed on both paths:
+
+- **Shadow deletion prototype:** a tracked cloud-message removal checks that its queued payload exactly matches its
+  pending saved-copy record, peer, deletion type and valid batch progress before any RPC. A successful response commits
+  that batch and its progress together; transient errors retry and definite refusals fail the record. Invalid records
+  fail closed without sending. The preserve-and-delete UI remains disabled while full media preservation and end-to-end
+  verification are incomplete (`ShadowDeletionTracking.swift`, `ManagedCloudChatRemoveMessagesOperations.swift`,
+  `OutboxFixesTests`).
 
 - **"Mark all read" of reactions and poll votes is per thread** (`addSynchronizeMarkAllUnseenReactionsOperation`,
   `addSynchronizeMarkAllUnseenPollVotesOperation`): the adder keeps the highest mark of each thread and replaces only the

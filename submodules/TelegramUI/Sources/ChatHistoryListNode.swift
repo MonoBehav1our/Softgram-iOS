@@ -2243,17 +2243,24 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             ghostScheduledEntries = .single([])
         }
         let archivedMessages: Signal<[SoftgramArchivedMessage], NoError>
-        if displaysLocalHistory, tag == nil, mode == .bubbles, let peerId = chatLocation.peerId,
-           peerId.namespace != Namespaces.Peer.SecretChat {
+        // Step I: secret chats show the general pool of deleted messages inline as well.
+        if displaysLocalHistory, tag == nil, mode == .bubbles, let peerId = chatLocation.peerId {
             archivedMessages = context.engine.messages.softgramArchivedMessages(peerId: peerId)
         } else {
             archivedMessages = .single([])
         }
-        let messageDisplaySettings: Signal<(EngineContentSettings, Bool, [MessageHistoryEntry], [SoftgramArchivedMessage]), NoError> = combineLatest(queue: messageViewQueue,
+        let shadowDeletions: Signal<[ShadowDeletionStatus], NoError>
+        if displaysLocalHistory, let peerId = chatLocation.peerId {
+            shadowDeletions = context.engine.messages.shadowDeletions(peerId: peerId)
+        } else {
+            shadowDeletions = .single([])
+        }
+        let messageDisplaySettings: Signal<(EngineContentSettings, Bool, [MessageHistoryEntry], [SoftgramArchivedMessage], [ShadowDeletionStatus]), NoError> = combineLatest(queue: messageViewQueue,
             contentSettings |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_contentSettings"),
             SoftgramSettings.featureEnabled(.secondsInMessages),
             ghostScheduledEntries,
-            archivedMessages
+            archivedMessages,
+            shadowDeletions
         )
         let historyInputs = combineLatest(queue: messageViewQueue,
             historyViewUpdate |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_historyViewUpdate"),
@@ -2293,7 +2300,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             let (update, chatPresentationData, selectedMessages, updatingMedia, networkType, preferredStoryHighQuality, animatedEmojiAndGiftStickers, additionalAnimatedEmojiStickers) = historyInputs
             let (customChannelDiscussionReadState, customThreadOutgoingReadState, availableReactions, availableMessageEffects, savedMessageTags, defaultReaction, accountPeer, accountCountry) = interactionInputs
             let (suggestAudioTranscription, promises, topicAuthorId, translationState, maxReadStoryId, recommendedChannels, audioTranscriptionTrial, chatThemes, deviceContactsNumbers, messageDisplaySettings) = displayInputs
-            let (contentSettings, showTimestampSeconds, ghostScheduledEntries, archivedMessages) = messageDisplaySettings
+            let (contentSettings, showTimestampSeconds, ghostScheduledEntries, archivedMessages, shadowDeletions) = messageDisplaySettings
             let (animatedEmojiStickers, premiumGiftStickers, tonGiftStickers) = animatedEmojiAndGiftStickers
             let (historyAppearsCleared, pendingUnpinnedAllMessages, pendingRemovedMessages, currentlyPlayingMessageIdAndType, scrollToMessageId, chatHasBots, allAdMessages) = promises
             
@@ -2635,6 +2642,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     view: view,
                     ghostScheduledEntries: ghostScheduledEntries,
                     archivedMessages: archivedMessages,
+                    shadowDeletions: shadowDeletions,
                     includeUnreadEntry: mode == .bubbles,
                     includeEmptyEntry: mode == .bubbles && tag == nil,
                     includeChatInfoEntry: mode == .bubbles,

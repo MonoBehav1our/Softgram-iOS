@@ -69,6 +69,7 @@ func chatHistoryEntriesForView(
     view: MessageHistoryView,
     ghostScheduledEntries: [MessageHistoryEntry] = [],
     archivedMessages: [SoftgramArchivedMessage] = [],
+    shadowDeletions: [ShadowDeletionStatus] = [],
     includeUnreadEntry: Bool,
     includeEmptyEntry: Bool,
     includeChatInfoEntry: Bool,
@@ -222,41 +223,9 @@ func chatHistoryEntriesForView(
         if let chatPeer {
             peers[chatPeer.id] = chatPeer
         }
-        for snapshot in visibleArchives.suffix(80) {
-            let author = snapshot.authorId.flatMap { peers[$0] }
-            var messagePeers = SimpleDictionary<PeerId, Peer>()
-            if let chatPeer {
-                messagePeers[chatPeer.id] = chatPeer
-            }
-            if let author {
-                messagePeers[author.id] = author
-            }
-            let message = Message(
-                stableId: snapshot.stableId,
-                stableVersion: 0,
-                id: MessageId(peerId: snapshot.id.peerId, namespace: Namespaces.Message.SoftgramArchived, id: snapshot.id.id),
-                globallyUniqueId: nil,
-                groupingKey: nil,
-                groupInfo: nil,
-                threadId: snapshot.threadId,
-                timestamp: snapshot.timestamp,
-                flags: snapshot.isIncoming ? [.Incoming] : [],
-                tags: [],
-                globalTags: [],
-                localTags: [],
-                customTags: [],
-                forwardInfo: nil,
-                author: author,
-                text: snapshot.text,
-                attributes: [],
-                media: [],
-                peers: messagePeers,
-                associatedMessages: SimpleDictionary<MessageId, Message>(),
-                associatedMessageIds: [],
-                associatedMedia: [:],
-                associatedThreadInfo: nil,
-                associatedStories: [:]
-            )
+        for snapshot in visibleArchives {
+            let prefix = snapshot.isNotificationPreview ? "[Notification preview]\n" : (snapshot.isMediaIncomplete ? "[Media is being saved or is unavailable]\n" : "")
+            let message = snapshot.restoredMessage(peers: peers, textPrefix: prefix)
             historyEntries.append(MessageHistoryEntry(message: message, isRead: true, location: nil, monthLocation: nil, attributes: MutableMessageHistoryEntryAttributes(authorIsContact: false)))
         }
         historyEntries.sort { $0.index < $1.index }
@@ -265,6 +234,12 @@ func chatHistoryEntriesForView(
     var count = 0
     loop: for entry in historyEntries {
         var message = entry.message.withAppliedEphemeralReplacementMessage()
+        // Only the still-unconfirmed part of a failed or pending request remains live.
+        if let status = shadowDeletions.last(where: { status in
+            status.messageIds.dropFirst(max(0, min(status.completedCount, status.messageIds.count))).contains(message.id)
+        }) {
+            message = message.withUpdatedAttributes(message.attributes + [ShadowDeletionDisplayAttribute(status: status)])
+        }
         var isRead = entry.isRead
         
         var pinToTop = false

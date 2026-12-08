@@ -5,6 +5,547 @@ anywhere in the codebase: building, testing, driving the simulators, and the rul
 subsystem's own notes are in a `CLAUDE.md` beside its code, which Claude Code loads when files under that directory
 are read; "Subsystem guides" below lists them. **Put a new subsystem's notes there, not here.**
 
+## Softgram — current handoff
+
+**LATEST (2026-12-08 ~04:00 MSK): read [docs/handoff-2026-12-08-overnight.md](docs/handoff-2026-12-08-overnight.md)
+first.** It holds the current state, commands, user decisions for local copy v2 and the overnight plan; the notes
+below are older history.
+
+### Status — 2026-12-07 00:50 MSK, latest (stages 3–4 recorded)
+
+Earlier notes stopped at stage 2; work continued on 2026-12-06 into stage 3 (archive inventory/cleanup/eviction)
+and stage 4 (preserve-before-delete preparation and acknowledgement). Nothing is committed (95 changed/untracked
+paths); preserve all of it. No build/test is running.
+
+- Stage 4 app build initially FAILED (`/private/tmp/softgram-stage4-app-build.log`) with two TelegramUI errors in
+  `ChatControllerOpenMessageContextMenu.swift`. Fixed: `statusController` is now `ViewController?` (the
+  `OverlayStatusController(...)` initializer is a function; its class is private), and the available-actions call passes
+  `message._asMessage()`. Rebuild PASSED, exit 0, 90.8 s (mostly cached), no errors; log
+  `/private/tmp/softgram-stage4-app-verified.log`, artifact `bazel-bin/Telegram/Telegram.ipa`. `git diff --check` clean.
+- Tests: stage-3 full `--suite sync` passed 14/14 (`softgram-stage3-final-sync.log`); stage-4 targeted gate passed for
+  `TelegramCoreTests` and `TelegramCoreTestsLeanSyncCore` (`softgram-stage4-targeted-final.log`). The later stage-3
+  release-gate sync run (`softgram-stage3-release-gate-sync.log`) has NO result: it was cancelled at 12/14. No full sync
+  suite has been run over the stage-4 sources; the app-build fix touched only TelegramUI.
+- Stage 4 present: `SoftgramDeletionPreparation.swift` (copy, free-space check, directory fsync, one atomic commit of
+  archive/status/outbox, cancel only before commit), `ShadowDeletionTracking.swift` (operation IDs, per-batch progress,
+  exact-copy acknowledgement), 14 preparation tests. The preserve-and-delete action remains DISABLED.
+- Stage 4 still open: crash recovery of interrupted prepare/publish; revalidation before each batch and pinning against
+  cleanup/eviction; old+Lean executor tests for lost response/restart/duplicate acknowledgement; persistent
+  pending/failed/confirmed UI; all visual verification. See `docs/shadow-storage-deletion-confirmation.md`.
+- **Stage 4 code complete and verified by tests (2026-12-07 ~02:05 MSK).** Full Make.py `--suite sync` PASSED, exit 0,
+  14/14 targets; `TelegramCoreTests` 2,153 tests / 236 skipped / 0 failures (1843 s), `TelegramCoreTestsLeanSyncCore`
+  2,153 tests / 8 skipped / 0 failures (2084 s). Log `/private/tmp/softgram-stage4-full-sync.log`. Final app build
+  PASSED (`/private/tmp/softgram-stage4-app-final.log`, 581 s); `git diff --check` clean.
+  Added this round: `State/SoftgramDeletionRecovery.swift` (prepare journal `shadow.prepare.v1`, crash recovery that
+  only removes journaled paths of never-committed operations, fail-closed on a damaged journal), pinning of in-flight
+  preparations, eviction blocked while a journal is unresolved, pending/failed display with "n of m confirmed";
+  tests `SoftgramShadowDeletionExecutorTests` (10, old + Lean executor), `SoftgramDeletionRecoveryTests` (11),
+  `SoftgramArchiveEvictionTests` (6), +5 P0 in `SoftgramShadowDeletionPreparationTests`, `AutomaticOfflinePolicyTests` (8).
+  Still NOT done for stage 4: preserve-and-delete UI stays disabled (`#if false` in `ChatControllerAdminBanUsers.swift`);
+  no visual verification; no real-crash/real-server test of `prepareShadowDeletion`; a failed operation has no
+  dismiss/retry action. Next: user's manual simulator check, then decide whether to enable the action for text only.
+- **NEW DIRECTION (user, 2026-12-07): per-chat local copies.** Full spec in
+  [docs/shadow-storage-local-copies-design.md](docs/shadow-storage-local-copies-design.md); it replaces the earlier
+  stage 5/6 sketches (generations per deleted chat, global limit); the Settings submenu is KEPT. Summary: per-chat "Keep
+  downloaded" with limit type (none/GB/from date), attachment-type toggles, pinned override and size breakdown in a
+  chat-window panel; three delete actions (me / everyone / companion = download per copy settings, then revoke-delete);
+  one continuous copy per peer appended to when a chat is restarted; a Shadow Storage TAB between Chats and Search
+  listing all copies; Shadow Storage in Settings shrinks to two switches. Work started 2026-12-07 night with the user
+  asleep: step A (policy model, persistence, size ledger, tests) and a read-only UI investigation
+  (`docs/shadow-storage-tab-ui-investigation.md`). Open questions are listed in the design doc/chat; defaults apply.
+- **Local copies, step A DONE (2026-12-07).** `State/SoftgramChatLocalCopyPolicy.swift` (policy, limit, kind toggles,
+  pinned override, pure `decideAttachment`, per-peer size ledger, Postbox item-cache collection `-3`, keys
+  `shadow.copy.v1.{policy,ledger,catalog}.<peer>`; NOT collection -1, which archive inventory counts) plus four
+  `TelegramEngine.Messages` accessors; `SoftgramChatLocalCopyPolicyTests` 13/13 on both targets (targeted only; full sync not
+  rerun). Untested: `classify(_:)` mappings for real media, live toggle sequences. Ledger is fed by the FUTURE backfill.
+  Assumed: date limit skips only attachments of older messages (text still kept); new copies default to disabled,
+  all kinds on except sticker/GIF. UI investigation: `docs/shadow-storage-tab-ui-investigation.md` (tab needs edits in
+  both `addRootControllers`/`updateRootControllers`; use a dedicated light list, not ChatListNode; read-only chat
+  subject is the riskiest piece; chat-level delete exists in 3 duplicated flows). Next: step B (standalone list module,
+  tab behind a flag) once the user answers the open questions.
+- **Overnight plan (user asleep, 2026-12-07; user authorised agents, will review in the morning).** Strictly sequential,
+  ONE agent runs Bazel at a time: B tabs/settings (running) → B2 policy: message-level date limit (text too) + classify
+  tests → C backfill coordinator (off / append-only / full, one continuous copy per peer, ledger, low-space state,
+  secret chats too) → D chat quick-settings panel + alert under title → E delete-for-companion for MESSAGES (reuse stage 4,
+  policy-aware) → F chat-level delete, remove the old GLOBAL limit (the Settings submenu STAYS and gets a total + per-chat size overview), read-only viewer. Rules: targeted tests per step,
+  one full `--suite sync` at the end, app build at the end of UI steps, no commit/push/install, keep the new server-side
+  "delete for companion" action behind the disabled flag until the user has seen it in the simulator.
+- **Step B DONE (2026-12-07 ~04:00 MSK):** tab settings (`SoftgramSettings.TabVisibility`, keys `Softgram.HideShadowStorageTab` /
+  `HideContactsTab` / `HideCallsTab`; defaults: Shadow Storage shown, Contacts+Calls hidden, also for existing installs),
+  Settings "Tabs" section + "Shadow Storage" row (old capture screen row renamed "Shadow Storage Settings"),
+  `SettingsUI/Sources/ShadowStorageTabController.swift` (ItemListController list of peers with copies + deleted-chat
+  snapshots), tab wired in `TelegramRootController`/`ApplicationContext` live. `SoftgramTabSettingsTests` 7/7 on both
+  targets; app build PASSED (`/private/tmp/softgram-tabs-app-build.log`, 610 s). Visuals unverified; tapping a row opens
+  the normal chat (read-only viewer = step F). Trailing-whitespace in ApplicationContext.swift fixed by the main agent.
+- **Independent contract tests DONE for steps A and B (2026-12-07):** `SoftgramChatLocalCopyPolicyContractTests` 187/187 and
+  `SoftgramTabSettingsContractTests` 65/65 on both targets, 0 failures (contracts in `docs/contracts/`). B2 done: date
+  limit applies to text too (`decideMessage`). Known gaps (contract): `adjustLedger` without `adjust`, negative date/bytes
+  built directly, corrupt policy bytes (Postbox asserts), public engine accessors untested (no TelegramEngine fixture),
+  Calls-tab combination has no unit seam. One accidental isolation leak (one test line) noted.
+- **Step C1 DONE in code (2026-12-07):** capture of new messages into a continuous per-peer copy (`State/SoftgramChatLocalCopy{Store,Capture,Media}.swift`,
+  records `shadow.copy.v1.msg.<peer>.<ns>.<id>` in collection -3, attachments under `<mediaBox.basePath>-shadow-copy/`; hooks in
+  StateReplay+Messages/Finalize, Holes, HistoryViewStateValidation, ApplyUpdateMessage, DeferredCloudIds, ManagedSecretChatOutgoingOperations;
+  secret chats captured via the same hooks, media copied with requireEncryption:false = no vault). Policy has `backfillsHistory` + `mode`.
+  Regression of 9 existing classes passed (327 tests per target, 0 failures); capture itself has NO tests yet: independent contract tests
+  in progress (contract `docs/contracts/step-c1-chat-local-copy-capture.md`). Known gaps: no backfill (C2), no UI, pin state only at capture,
+  scheduled msgs/thumbnails/reply targets not captured, `unavailable` attachments retried only via `retryChatLocalCopyAttachments`,
+  captures also fire on hole fills (copy may contain older scrolled-to messages), media copy/bind path never executed in a test.
+- **C1 contract tests (2026-12-07 ~04:25):** `SoftgramChatLocalCopyCaptureContractTests` 151/151 on both targets after two defect fixes
+  (author id kept via new additive `Transaction.getMessageAuthorId` in Postbox; edit refresh with saved attachments now compares original
+  descriptors and keeps attachment state). Regression 478 tests per target, 0 failures. Gaps: hole-fill/applyUpdateMessage/deferred-id/
+  secret-outgoing hooks only covered via shared replay path; pinning vs old cleanup/eviction untested; media copy/bind covered only
+  through seams. **C2 (full-history backfill, Opus agent) started**; will write `docs/contracts/step-c2-chat-local-copy-backfill.md` and
+  end with an app build (`/private/tmp/softgram-c2-app-build.log`). Then: independent tests for C2, D (chat panel), E, F.
+- **PAUSED 04:27 MSK 2026-12-07 on the user's request to protect the usage quota (15% left, reset ~05:32).** Nothing is running; C2
+  agent was stopped while only reading (no partial files). A one-shot session cron (05:39 MSK) resumes with C2 → independent C2 tests
+  → D → E → F → full sync + app build. If the session was closed, resume manually from "Then: independent tests for C2, D, E, F".
+- **Testing protocol (user, 2026-12-07):** independent test agents write the tests from a prose contract
+  (`docs/contracts/<step>.md`) WITHOUT seeing the implementation; implementers write the contract, not the tests. Full
+  rules in the design doc, section "Testing protocol". Retrofit for stage 4 and step A still to do.
+- Ghost Mode "online blip / last seen set to the send time" is CLOSED as not fixable client-side (the server stamps
+  last seen on send). Do not pursue it again: delaying/simulating network trouble, notification replies and toggling the
+  "Last Seen" privacy around a send were considered and dropped by the user. Existing mitigation stays: automatic offline
+  after sends, plus an own-presence observer in `Account.swift` and `AutomaticOfflinePolicyTests`
+  (added 2026-12-07; 8 tests passed on both targets, observer behaviour on device unverified).
+- Not started: stage 5 (whole deleted chats), stage 6 (secret sessions). Do not begin without the user's instruction.
+- UI/frame verification and signed-device checks have never been done; XcodeBuildMCP interaction tools were not exposed.
+  Do not replace the user's installed app. Helper model override: see AGENTS.md.
+
+### Verified continuation — 2026-12-06 14:07 MSK, latest
+
+User granted Full access and requested continuation. The permission blocker below is resolved.
+The original helper retained its old sandbox; a fresh economical Luna helper inherited Full access
+and completed the required sequential verification. No build/test remains active from this continuation.
+
+- Exact full Make.py `--suite sync` PASSED, shell exit 0: **14/14 Bazel targets passed**,
+  elapsed 2066.887 s. Log `/private/tmp/softgram-stage2-granted-sync.log`.
+- `TelegramCoreTests`: 2,079 tests, 236 skipped, zero failures.
+  `TelegramCoreTestsLeanSyncCore`: 2,079 tests, 8 skipped, zero failures.
+- Final simulator debug app build of the latest sources PASSED, exit 0, 488.116 s.
+  Log `/private/tmp/softgram-stage2-app-verified.log`; artifact `bazel-bin/Telegram/Telegram.ipa`.
+  This supersedes the earlier intermediate-build limitation.
+- `git diff --check` PASSED. No implementation changes were necessary during this continuation.
+  All existing modified/untracked work is preserved. No app installation/replacement, user-data cleanup,
+  device-snapshot update, commit or push was performed.
+- UI/frame verification is still outstanding: XcodeBuildMCP interaction tools are not exposed in
+  this session. Per the simulator instructions, hand interactive checks to the user rather than
+  using blocked fallbacks or replacing the user's installed app. Build/tests do not verify visuals.
+
+Next: visually verify the stage-2 archive/edit-history/attachment/local-removal UI with the fresh
+simulator build, following the installation/data and recording rules. The stage-2 implementation and
+known boundaries described below remain applicable. Do not begin stage 3 or enable unfinished
+destructive paths without the user's next scope instruction. No need to rerun green suites without
+new changes or failures.
+
+### Resume — 2026-12-06 12:10 MSK, latest status
+
+User requested continuation from the handoff. Stage 2 scope remains unchanged. The prior full suite
+has no successful final result: its log stopped at 12:04:18 at 12/14 targets; both Swift target
+logs contain `test.exited_prematurely`. At 12:07:53, `kill -0` confirmed Make PID 9765 and Bazel
+client PID 9809 no longer existed. Do not treat the older running-status note below as current.
+
+The exact Make.py sync command was retried after confirming those clients had ended. It failed
+before testing: shell exit 1, Bazel exit 36, output base
+`/Users/stassuleymanov/Library/Caches/bazel/_bazel_stassuleymanov/bd5daca9823e35ce64e3f85a6115cdd8`
+“must be readable and writable.” Log: `/private/tmp/softgram-stage2-resume-sync.log`.
+This session has restricted workspace-write access; escalation is unavailable. No final app build
+was launched because the full suite has not passed. No source changes, installs, commits or data
+cleanup were performed. `git diff --check` passed on resume.
+
+Next: resume the exact full sync command below with write access to the existing Bazel cache,
+collect actual test results, then run the specified final app build and UI/frame validation.
+Preserve all existing modified/untracked work. Stage 2 is not verified complete.
+
+### Handoff — 2026-12-06 12:01 MSK, latest
+
+**User requested a handoff now. Stop new implementation in this session.** Preserve every modified/untracked file.
+The current authorized task is stage 2 only: ordinary deleted/edit message archive, attachments and local deletion.
+Do not silently begin stages 3–6. The user explicitly asks for economical multi-agent work: persistent operational
+instructions are in [AGENTS.md, Multi-agent work and quota economy](AGENTS.md#multi-agent-work-and-quota-economy-explicit-user-preference).
+Do not use the expensive main model to poll long checks or repeatedly report counters.
+
+**Important: one full sync suite is STILL RUNNING. Do not start a duplicate.**
+
+- Command (already launched):
+  `python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir "/Volumes/SATA SSD/telegram-bazel-cache" test --configurationPath build-system/local-configuration.json --xcodeManagedCodesigning --suite sync`
+- Log: `/private/tmp/softgram-stage2-full-sync.log`.
+- Bazel invocation: `59616d9c-833d-4811-b612-e4ce075f9392`.
+- Owner was the Luna helper `/root/revision_suppression`; its unified exec session is `95181`.
+  The helper ended monitoring on the handoff request but left the command running. Tool-session access may not
+  transfer to a new agent; inspect the log and OS processes rather than launching a replacement.
+- At 12:01 MSK: Make.py Python PID **9765**, Bazel client PID **9809**, server PID **5339**.
+  Both full Swift targets were actually executing, about five minutes into testing; Bazel showed `12 / 14 tests`.
+  No final suite outcome existed and no failure had been seen. The suite initially waited normally for the app-build
+  lock; that app build has finished. PIDs/status are time-sensitive: recheck once on resume.
+- The planned FOLLOW-UP app build was CANCELLED BEFORE LAUNCH at the handoff request. The helper is not supposed
+  to start it after the suite. A new agent must collect the suite outcome and explicitly continue the sequence.
+
+**Verified stage-2 results so far:**
+
+- Final targeted gate PASSED: **62 tests across 16 classes, zero failures, exit 0**; Bazel elapsed 83.371 s,
+  test action 13.9 s. Log `/private/tmp/softgram-stage2-targeted-final.log`; detailed log under
+  `/private/tmp/softgram-sync-validation-testlogs/submodules/TelegramCore/TelegramCoreTests/test.log`.
+  This covers metadata/replies, legacy records, edit detection, nested/inline resources, local removal and late
+  capture, availability/failing restore, resource lengths, suppression and renewed resource credentials.
+- An early stage-2 simulator app build PASSED (518.0 s, shell exit 0), log
+  `/private/tmp/softgram-stage2-debug-build.log`. A later build also PASSED (625.966 s, shell exit 0), log
+  `/private/tmp/softgram-stage2-debug-final.log`; session52874 was collected and closed. **That build started before
+  the last media-content normalization changes, so do not claim its IPA matches all final sources.** Rebuild after
+  the full suite. Existing `bazel-bin/Telegram/Telegram.ipa` is an intermediate artifact, not final verification.
+- The earlier 59-test run had one flaky assertion checking an asynchronous purge too early. The test now checks
+  immediate storage suspension and waits for physical removal; the final 62-test gate passed.
+- `git diff --check` was clean before this documentation update; run it once after editing handoff/docs.
+- No installed user app was replaced; no login/session data, device snapshot or device IPA was changed. No commit,
+  reset, cleanup of user files or push was performed. Branch remains master, one pre-existing commit ahead of origin.
+
+**Implementation map for stage 2:**
+
+- `State/SoftgramMessageArchive.swift`: backward-compatible optional presentation metadata/media descriptors;
+  independently identified `SoftgramMessageRevision` snapshots; text/formatting/media edit detection with owning
+  Postbox on every production edit path; pending notification capture receives Postbox; read-only synthetic message
+  reconstruction with UTF-16 entity-offset correction; capture-aware local revision removal and all-generation
+  cleanup references; validated archive attachment preparation APIs.
+- New `State/SoftgramArchiveMessageMetadata.swift`: entities, authors/peers, forwarding, grouping, supported
+  reply/quote attributes, shallow available reply text and referenced inline media metadata. Protected/restricted/
+  ephemeral reply targets are excluded. Rich text with unsupported embedded media is marked incomplete.
+- `State/SoftgramShadowMedia.swift`: one publication path for deleted messages and a specific revision; matching
+  attempt/record checks prevent late capture from resurrecting deleted copies. Nested and inline media capture,
+  known-length checks, conservative missing-reference flags, repeated-deletion generation retention, generation-only
+  restoration, and explicit unavailable result if opening cannot restore the saved resource. Live IDs are never used
+  as fallback for old attachments. Inline restoration is separate from loading large revision attachments.
+- New helpers: `SoftgramArchiveMediaResources.swift` (recursive resource graph),
+  `SoftgramArchiveResourceSizes.swift` (known lengths/conflicts), `SoftgramArchiveWebpage.swift` (safe preview copies),
+  `SoftgramArchiveMediaContent.swift` (authored comparison without renewable credentials),
+  `SoftgramRevisionSuppression.swift` (removed-version fingerprints; later distinct edits still allowed).
+- Edit callers changed in `HistoryViewStateValidation.swift`, `Holes.swift`, `StoredMessageConfirmation.swift`,
+  `Sync/StateReplay+Messages.swift`. The core validation-store helper now explicitly receives Postbox too.
+- `TelegramUI/Sources/ChatHistoryEntriesForView.swift`: rebuilds archived entries through saved metadata.
+  `Chat/ChatControllerOpenMessageContextMenu.swift`: reactive formatted edit history, saved attachment opening,
+  local-history removal and history access from deleted messages. `ChatController.swift`: archived taps use the
+  validated standalone archive path rather than looking up a live version.
+- New test classes: `SoftgramArchiveStage2Tests`, `SoftgramArchiveMessageMetadataTests`,
+  `SoftgramArchiveMediaResourcesTests`, `SoftgramArchiveResourceSizesTests`, `SoftgramArchiveWebpageTests`,
+  `SoftgramArchiveInlineMediaTests`, `SoftgramArchiveMediaContentTests`, `SoftgramArchiveRemovalTests`,
+  `SoftgramArchiveAvailabilityTests`, `SoftgramRevisionSuppressionTests`.
+- README and `docs/state-sync.md` describe the actual behavior/limits. Do not discard existing stage-1 and older work.
+
+**Next exact actions on resume:**
+
+1. Read the running suite's log and check PID state. Let one cheap monitor collect its final exit/result and actual
+   counts/skips/failures; no expensive polling, no duplicate full suite. If it failed, fix the concrete failure first.
+2. If the suite passed, run the final simulator app build for the latest sources (it is not running now):
+
+```sh
+build-input/bazel-9.2.0-darwin-arm64 build //Telegram:Telegram --keep_going \
+  --//Telegram:disableProvisioningProfiles --features=swift.use_global_module_cache \
+  --verbose_failures --remote_cache_async --define=buildNumber=10000 \
+  "--disk_cache=/Volumes/SATA SSD/telegram-bazel-cache" -c dbg \
+  --ios_multi_cpus=sim_arm64 --watchos_cpus=arm64_32 \
+  '--@build_bazel_rules_swift//swift:copt="-j"' \
+  '--@build_bazel_rules_swift//swift:copt="8"' --define=wr_engine_jsc=1 \
+  > /private/tmp/softgram-stage2-app-verified.log 2>&1
+```
+
+3. Record its actual result, `git diff --check`, and visual verification status. Keep unfinished destructive UI disabled.
+   No XcodeBuildMCP interaction tools were exposed in this session, so **UI/frame validation has NOT been done**.
+   Follow AGENTS/CLAUDE simulator rules; do not replace the user's default simulator app to work around missing tools.
+4. Review the remaining limitations below before calling stage 2 complete. Do not begin stage 3 without the user's
+   next scope instruction. If new code changes, repeat only the checks actually required by those changes.
+
+**Known boundaries / unfinished work:** Cached ordinary image/file and simple webpage resources are preserved;
+missing remote resources are not automatically downloaded. Unsupported rich-page/story resources are marked
+incomplete. This is not a guaranteed full-fidelity durable copy for remote deletion. Crash-orphan reconciliation and
+interrupted-capture lifecycle are not finished. Stage-3 inventory must account for every edit-media generation,
+legacy/orphaned records and pending attempts; limits/eviction are still incomplete. Stages 4–6 (safe preserve-before-
+delete, whole deleted chats, secret sessions) remain disabled/incomplete. No secret-vault expansion was done.
+
+**Build/tool cautions:** Make.py ignores `--bazelArguments`; separate-root test isolation must use direct Bazel plus
+an explicit `--symlink_prefix`. Final targeted runs used `/private/tmp/softgram-sync-validation-bazel` with shared
+`"/Volumes/SATA SSD/telegram-bazel-cache"`; main full suite uses the normal Library/Caches root. `bazel-bin/out/testlogs` links can point
+to the latest build configuration, so prefer the command log/actual output base when locating live test logs.
+Only about **28 GiB** were free at handoff; avoid creating more duplicate caches. Logs under `/private/tmp` may not
+survive a reboot; absence of a log is not proof of success.
+
+### Earlier verified stage-1 results (historical)
+
+**Verified continuation result, 2026-12-06:** Build/test stabilization succeeded. No active build or test
+was left running. The app was NOT installed over the user's existing app. Visual/frame verification and signed-device
+push behavior remain unverified; XcodeBuildMCP interaction tools are not exposed in this session.
+
+- Full debug simulator app build PASSED, shell exit 0, 1516.855 s. Fresh artifact:
+  `bazel-bin/Telegram/Telegram.ipa` (714 MB); log `/private/tmp/softgram-debug-build.log`.
+- All 12 Lean/runtime targets PASSED in the first full sync invocation
+  `08eeaa5d-0747-4777-8608-af1bb3190170` (2452.7 s). That run's two Swift targets failed test compilation;
+  the test-call errors were subsequently fixed. The long ModelLeanTests/HistoryWorldTests compilation finished.
+- Both full Swift targets PASSED after the fixes, without a test filter, in an isolated Bazel root:
+  `TelegramCoreTests`: 2051 tests, 236 skipped, zero failures, Bazel 2057.4 s;
+  `TelegramCoreTestsLeanSyncCore`: 2051 tests, 8 skipped, zero failures, Bazel 2262.7 s.
+  Combined invocation elapsed 2287.205 s, `Executed 2 out of 2 tests: 2 tests pass`.
+  Log `/private/tmp/softgram-sync-validation-full-swift.log`; detailed logs under
+  `/private/tmp/softgram-sync-validation-testlogs/submodules/TelegramCore/`.
+  This covers the full sync suite's targets across the recorded runs; no single final invocation of `--suite sync`
+  was rerun after the fixes. Lean sources were not changed during this continuation.
+- Targeted gate before the full Swift runs: 40 tests across six classes, zero failures.
+  Logs `/private/tmp/softgram-sync-validation-six-classes.log` and `.test.log`.
+- `git diff --check` PASSED. All prior modified/untracked work is preserved. No commit/push was made.
+
+**Fixes in this continuation:** corrected missing fixture text arguments in SoftgramDeletedChatSnapshotsTests and
+`peerId:` labels in SoftgramSnapshotMessageCodecTests; changed TelegramCoreTestRunner from unavailable iOS 26.5 to
+installed 27.2 (27.3 is also installed). NotificationService now passes Postbox to the public deletion archive helper,
+so captioned/captionless incoming/outgoing files are captured before later cache cleanup; the regression checks bytes
+restored after forced purge. Staging-directory failure now clears only its matching mediaCaptureId and retains an
+incomplete snapshot (three regression tests). ShadowDeletionStatus now explicitly encodes fixed-width Int64 progress
+and string state for Postbox, avoiding both Int and single-value enum traps (two coding tests). Real messages are
+archived BEFORE push-preview restoration in notification, pending restoration, received-deletion confirmation and
+both replay paths, preventing temporary messages from erasing isNotificationPreview. New tests also verify full
+message precedence. State-sync documentation was updated.
+
+**Build command caveats:** Make.py's global `--bazelArguments` is declared but ignored. Do not rely on it to isolate
+output symlinks. The helper used direct Bazel with `--output_user_root=/private/tmp/softgram-sync-validation-bazel`
+and `--symlink_prefix=/private/tmp/softgram-sync-validation-`; the four main output symlinks were restored to the
+original Library/Caches root after the first Make.py attempt. Full app build through Make.py failed analysis because
+extension provisioning profiles are absent; direct Bazel succeeded with `--//Telegram:disableProvisioningProfiles`
+and the same debug simulator/cache/Swift/configuration flags printed by Make.py. No build-helper source was changed.
+
+**Next:** continue the agreed sequence below with ordinary deleted/edit archive completeness, attachments and local
+copy deletion; do not assume the whole Shadow Storage feature is done. Visual verification of the inherited UI still
+needs an interactive simulator session. Keep unfinished destructive UI disabled and preserve existing archive data.
+
+**Latest quota preference:** user explicitly requests a cheap subagent for monitoring long builds/tests while the
+main model waits silently; do not poll or send repetitive progress updates from the main model. This was done with
+`gpt-6-luna`, low reasoning, for the remaining build/full-test monitoring. Use one narrow implementation/review helper
+where useful; do not expand unfinished subsystems in parallel.
+
+### Earlier access and stopped-session notes (historical)
+
+**Access restored, 2026-12-06:** User enabled Full access after the failed attempt below.
+The same sync suite now runs successfully past Bazel startup (invocation
+`08eeaa5d-0747-4777-8608-af1bb3190170`); final results pending. The access blocker below is historical.
+
+**Resume attempt, 2026-12-06 (new session):** Read the handoff and inspected the modified checkout.
+Re-ran the exact mandatory sync command below. It exited before compilation: Bazel exit 36,
+`Output base directory '/Users/stassuleymanov/Library/Caches/bazel/_bazel_stassuleymanov/bd5daca9823e35ce64e3f85a6115cdd8' must be readable and writable.`
+This session has workspace-write access, not the Full access described by the previous session;
+sandbox escalation is unavailable. No Swift test result or app build was obtained. No implementation
+was changed, and the known notification deletion defect remains unfixed. Resume with build/tests
+in a session that can access the existing Bazel cache; preserve the sequential order below.
+
+
+The user explicitly requested stopping now to conserve quota and handing off to new agents. No implementation
+should continue in the stopped session. Preserve all modified/untracked files; do not reset or discard prototypes.
+
+**Resume in this order:** (1) build and test the current checkout, fix failures; (2) finish ordinary deleted-message
+and edit archive with attachments and local deletion; (3) finish storage inventory, per-chat cleanup and oldest-first
+limit eviction; (4) finish safe preserve-before-delete messages with progress/acknowledgement; (5) whole deleted chats,
+full history/media capture and resumed conversations; (6) secret sessions and lifecycle. Do not expand subsystems in
+parallel before stabilizing the existing code. Keep destructive unfinished UI disabled. README now lists current and
+planned features before concise technical instructions. Full local mirroring of all chats was discussed only, not
+authorized as an additional implementation requirement.
+
+**Latest preferences override earlier notes:** the user does NOT require separate encryption at rest for secret-chat
+archives. Do not spend more effort expanding the custom vault; assess a simpler storage integration without discarding
+existing data or weakening existing app-level protection. The user authorizes the orchestrator to choose smaller
+subagent models/effort to conserve quota. Prefer one narrow helper rather than three expansive implementation agents.
+Last helper was gpt-6.2-sol / medium, read-only review, and has finished.
+
+**Real verification:** Full access now works. Started the mandatory sync suite with the command below; it successfully
+compiled dependencies and checked axioms (1085 theorems using standard axioms). It was deliberately interrupted with
+SIGINT at the user's stop request, before Swift test results, so it has NOT passed or failed on code. Bazel returned 8
+because of interruption. Make.py exited; no active build was left running. Previously reported sandbox/network blocks
+are historical, not the current blocker. Cache should retain completed work. Resume the same command:
+
+```sh
+python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir "/Volumes/SATA SSD/telegram-bazel-cache" \
+ test --configurationPath build-system/local-configuration.json --xcodeManagedCodesigning --suite sync
+```
+
+Run the app debug build afterward and visual frame validation per AGENTS.md. Do not replace the user's installed
+app without respecting the simulator/data instructions. No full build, XCTest success or visual verification exists.
+
+**Last concrete changes/findings:** `ChatHistoryEntriesForView.swift` clamps persisted completedCount before dropFirst
+to avoid crashing on negative progress. This UI change is not verified by the sync suite. Pending push snapshots are
+protected during bulk cleanup; outgoing edit capture and tests were added in the preceding work. `git diff --check`
+was clean before this handoff. One known unfixed defect from read-only review: NotificationService.swift .deleteMessage
+calls `_internal_softgramArchiveNotifiedDeletions(transaction:ids:)` without Postbox, then purges media. That helper
+calls `softgramArchiveReceivedDeletions` with default nil postbox, so capture is not scheduled and media-only messages
+are skipped. Minimal next fix: optional Postbox parameter on the public helper, pass stateManager.postbox from the
+notification deletion transaction, then test ordering/capture before purge. Do this after the interrupted build is stopped.
+
+Older progress notes below describe partial code and unresolved risks, not completed features. Especially preserve
+the warnings about missing full inventory/eviction, history completeness, attributes, pending cleanup, media races and
+disabled preserve-delete/secret/deleted-chat switches. Full access enables checking these; syntax parsing is insufficient.
+
+Latest user direction (2026-12-06): proceed sequentially, starting with build/tests of the existing changes before
+adding functionality. The user no longer requires separate at-rest encryption for saved secret chats; do not spend
+further work expanding the custom vault solely for that requirement. Preserve existing work until its migration is
+understood. The user authorizes choosing smaller subagent models and reasoning levels to conserve quota. Full access
+now works: the sync suite started successfully; record its actual result before declaring it passed.
+
+### Paused mid-implementation: Shadow Storage
+
+**Later progress, 2026-12-06:** Changes remain uncommitted and the feature is incomplete. The secret archive now
+uses AES-GCM records bound to the session and a Keychain key; `SoftgramSecretMediaVault.swift`,
+`SoftgramSecretMediaCapture.swift` and `SoftgramSecretMediaCoordinator.swift` add encrypted chunked media capture
+without plaintext staging. The screen lists encrypted secret sessions returned by `softgramSecretStorageStats`;
+the secret switch remains disabled. No complete incoming/outgoing/delete lifecycle, media types, streaming player,
+missing-file download, usage accounting, session cleanup or legacy plaintext migration exists. Review transaction
+rollback, capture/delete/read races and Keychain failure; text attributes are still incomplete. Native crypto smoke
+tests passed, but project build and XCTest have not run.
+
+Ordinary archive media restore now uses isolated resource IDs and a serial queue; cleanup must not touch the live
+resource. Previously restored common-cache copies may remain. Filesystem/Postbox deletion is not crash-atomic;
+orphan cleanup and low-disk restore errors remain. `SoftgramArchiveEviction.swift` implements and tests an
+oldest-first planner but is not connected: inventory excludes secret/deleted-chat generations and old unindexed
+records, and pending/capture pinning, revalidation, filesystem cleanup, warnings and triggers must be completed.
+
+Deleted-chat work adds a limited text codec retaining supported attributes and peer mentions, local-history snapshot
+and revalidation, and `SoftgramLocalHistoryPreparation.swift` to fill known main history holes. It is not complete:
+unknown server/thread history, attachments, progress UI, server confirmation, resuming a chat, generation accounting
+and pinning are missing. It is not wired to destructive UI. The preserve-and-delete action remains disabled.
+Notification-preview bulk cleanup now skips pending deletions; a test was added. Outgoing text edit history is captured
+with matching direction; a test was added. The README documents current versus planned functionality.
+
+The batch-mode Bazel retry bypassed localhost but could not resolve `bcr.bazel.build`; ordinary mode could not write
+the Bazel output root. User switched to Full access, but the currently running session did not acquire it. User plans
+to reload the session before tests. Recheck permissions and run the full sync suite, app build and visual verification;
+do not infer correctness from syntax checks. Three collaborating agents were stopped to conserve the user's quota.
+
+The user explicitly stopped all agents mid-work because usage limits were exhausted. Preserve all uncommitted and
+untracked files. This is an interrupted intermediate state, not a finished feature or a verified build. Before
+continuing, inspect `git status`, the actual code and the notes below; do not enable either disabled switch or the
+preserve-and-delete action until their complete behavior and safety are verified.
+
+- **Deleted chats:** `State/SoftgramDeletedChatSnapshots.swift` contains a separate generation/catalog store and
+  engine observation/removal; `ShadowStorageController.swift` has a conditional text-only snapshot viewer. Nothing
+  automatically creates a complete snapshot before deleting a chat. `State/SoftgramSnapshotMessageCodec.swift` is
+  an interrupted, unverified narrow text-only codec; its tests are also unverified. It rejects media and several
+  message attributes. See `docs/shadow-storage-deleted-chat-pipeline.md` for missing history-hole, thread, media,
+  disk-space and deletion-acknowledgement work. The UI was not visually checked.
+- **Secret chats:** `State/SoftgramSecretChatArchive.swift`, `ShadowSavedSecretChatController.swift`, and their
+  tests remain unfinished. The prior plaintext helper has since been replaced by the encrypted path described in
+  the later-progress note above. Normal Postbox may be unencrypted (`AppDelegate.swift` sets
+  `forceEncryptionIfNoSet: false`), so never write secret content to its ordinary archive. Secret lifecycle,
+  media and safe enablement remain incomplete. The unavailable switch defaults to false.
+- **Media:** `SoftgramArchivedMessage` now has capture IDs and optional storage generations;
+  `SoftgramShadowMedia.swift` stages each capture separately and cleanup targets a generation. These changes and
+  tests have not been built or run. The previously noted missing `generation:` argument was corrected in the secret
+  path; recheck it in the full build. Review crash recovery,
+  orphan files, resource completeness and capture/deletion races before relying on this code.
+- **Other gaps:** automatic storage-limit eviction and full accounting remain absent; preserve-before-delete accepts
+  text only and its UI remains disabled. No full-history/media capture or verified server acknowledgement is ready
+  for destructive actions. The prior compiler warnings in `ChatControllerAdminBanUsers.swift` were addressed with
+  the unfinished action under `#if false`.
+- **Verification:** `git diff --check` passed at the pause. Earlier Swift syntax parsing passed, but agents were
+  interrupted during subsequent edits; parsing does not type-check. No recent Bazel tests, full build, simulator
+  visual checks or device checks passed: sandbox Bazel cannot bind localhost and CoreSimulatorService is inaccessible.
+  Run the appropriate sync suite and build in an environment with access before treating changes as working. Do not
+  assume the interrupted code compiles. Do not push or overwrite the user's existing work.
+
+This repository is the user's Telegram-iOS fork, **Softgram**. The user primarily runs builds in Xcode on an iOS
+Simulator and asks for subagents for substantial or explicitly delegated work. Follow the user's latest instructions.
+The rest of this file contains inherited Telegram project guidance; prefer the local configuration described here for
+this fork. Do not copy real API credentials into logs, commits, or replies.
+
+- Main workspace: `~/Desktop/Softgram/Softgram-iOS`. Display name is Softgram and bundle ID is `com.softgram.ios`.
+  Preserve local work. `git status --short --branch` currently shows commit `290ff3101b` one commit ahead of
+  `origin/master`. Its push failed because the sandbox could not resolve GitHub. Verify the current state before
+  retrying. Do not push without the user's authorization.
+- Simulator builds use Xcode 27.2 with `--overrideXcodeVersion`, `build-system/local-configuration.json`,
+  `--xcodeManagedCodesigning` and no provisioning profiles. The generated Xcode project uses `xcodeproj.bazelrc`.
+  Share Extension was enabled and the user confirmed it appears in the simulator share sheet. Notification Content,
+  Notification Service and Broadcast Upload were added to the same selection, but their build and runtime have not
+  been confirmed. User generally runs the Xcode build and supplies errors. Do not assume simulator access or replace
+  an installed app without considering its data.
+- A separate device snapshot and build script exist at `~/Desktop/Softgram/Softgram-Device`; its unsigned
+  `Softgram.ipa` was installed with SideStore. It is an independent snapshot, not automatically synchronized with
+  main. Keep the existing IPA, simulator configuration, caches and current icons intact unless asked to change them.
+  That IPA excludes app extensions. A paid Apple developer account is planned for properly signed device features.
+  SideStore had an independent Device Reachability/LocalDevVPN failure; don't diagnose its install errors as a missing
+  bundle ID without evidence.
+- The repo was partly deleted during iCloud confusion. Missing files were recovered from Trash and Git; all 14
+  top-level submodule commits were restored. Preserve recovered uncommitted changes. Some original submodule-local
+  changes may not have been recoverable. The intentionally removed Telegram alternate icons are replaced by four
+  Softgram icons. `tools/ascii-icon-studio.html` generates their assets.
+
+### Softgram implementation map
+
+- Settings and defaults: `submodules/SettingsUI/Sources/SoftgramSettingsController.swift` and
+  `submodules/TelegramCore/Sources/SoftgramSettings.swift`. Features include ad hiding, hiding All Chats,
+  bubble tails, timestamp seconds, profile metadata, call confirmation, rear camera, double-tap edit and chat swipe
+  options. Do not implement the previously deferred mention/reply notification toggle unless asked.
+- Ghost Mode covers read receipts, stories, online/typing, automatic offline, read on actions, and a 30-second
+  scheduled send for text and media. It has a main-screen control and a temporary story-view prompt. Preserve these
+  behaviours and user's chosen UX. The 30-second sending/online behaviour has had unresolved real-device reports.
+- Local deleted/edit history: `submodules/TelegramCore/Sources/State/SoftgramMessageArchive.swift`,
+  `StateReplay+Messages.swift`, `Telegram/NotificationService/Sources/NotificationService.swift`,
+  `submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift`, and
+  `Chat/ChatControllerOpenMessageContextMenu.swift`. Push snapshots were added before the latest commit, but
+  end-to-end push/deletion was not validated on a signed device. Push can contain only preview text.
+- Chat navigation, search, folder and header animations live across `submodules/ChatListUI` and
+  `submodules/TelegramUI/Components/ChatList` and `NavigationBarComponent`. Compare against established native
+  Telegram behaviours before touching transitions. Respect the user's existing UI choices.
+
+### Review findings to investigate when asked
+
+Future experiment (requires working signed-device push notifications and a developer account): when a message push
+arrives, try fetching and preserving the full message before it is deleted, falling back to the notification preview
+when the fetch loses the race. Consider optional media downloads and storage limits. Verify on two accounts that the
+background fetch neither marks messages read nor exposes the account as online; push delivery, background runtime and
+the server retaining the message are not guaranteed. Do not treat this as implemented or validated.
+
+### Shadow Storage — agreed design, partially implemented
+
+The user wants an optional Shadow Storage section under Softgram settings. Store deleted messages, edit history,
+deleted chats and secret chats under separate switches. Secret chat storage includes disappearing and protected
+content; disabling it retains prior copies, and enabling it should capture all still-available content. Manual
+deletion of a saved copy must suppress re-saving that same content. Secret sessions remain separate. Default limit
+5 GB; slider 1, 2, 5, 10, 20, 50, 100 GB, Unlimited, and manual GB input. Show usage per chat, automatically evict
+oldest saved messages when the configured limit is reached, explain this in settings, and warn when space is low.
+Per-chat management includes deleting its saved history, removing entries older than a chosen date, and removing
+attachments while retaining text. Clear all requires a confirmation with gray Delete on the left and blue Keep on
+the right. Physically insufficient disk space must stop a preserve-and-delete operation before any server deletion.
+
+Where Telegram permits deletion for everyone, offer Delete for Everyone (no local copy) and Delete for [peer]
+(preserve a complete local copy first, show download progress, then request deletion for everyone). Show pending
+until actual server confirmation; failures must not look successful. Mixed selections ignore existing local copies
+and explain that in the confirmation. Already deleted copies offer Delete local copy. Deleted chats appear in Shadow
+Storage; if the conversation resumes, new messages appear in the ordinary chat with a permanent boundary before the
+old deleted history, which remains independently manageable in Shadow Storage. Where global deletion is not allowed,
+retain the ordinary leave action with a local copy. Preserve the user's explicit intent across the supported chat types.
+
+This is not yet a complete feature. The current work includes partial image and file preservation for already
+downloaded resources and a prototype for tracking deletion RPC outcomes; neither has been validated end to end.
+Media can remain incomplete, automatic eviction and complete storage accounting are absent, and deleted-chat and
+secret-chat switches do not yet implement the full design. The preserve-before-delete path currently accepts only
+text. Its indexed accounting rejects unreadable media and overflow, but cannot account for all legacy or orphaned
+files. Captured-media completeness is conservatively retained as incomplete until the expected resources can be
+verified. See `docs/shadow-storage-deletion-confirmation.md` for the required acknowledgement semantics. Never enable
+the preserve-and-delete UI until the full copy and real server acknowledgement are reliable. Screenshot restrictions and notification in secret
+chats were changed in code, but need visual/device verification. Sync tests could not start in the sandbox: Bazel
+cannot bind its localhost port; CoreSimulatorService is also inaccessible.
+
+The user requested review of Softgram changes only, no new features, removal or change of feature intent. Findings
+below are code-review observations, not all reproduced; verify before modifying. Review baseline is `4334a025cf`
+and review included `290ff3101b`.
+
+1. Deleted archive accepts incoming messages only and requires nonempty text. Media without captions and outgoing
+   deletions are not preserved. `SoftgramMessageArchive.swift:155`.
+2. `ChatHistoryEntriesForView.swift` limits visible archives with `.suffix(80)`; older entries within the loaded
+   range may never appear.
+3. Push snapshots require a supported `loc-key`, retain at most 200 for two days, and store notification body as
+   message text without distinguishing an incomplete preview. Missing local peer during restoration can drop the
+   snapshot permanently. Check notification service and archive together, including deletion updates and offline sync.
+4. A message edited in the same second as its original timestamp can lose its first revision on sync paths using
+   strict timestamp comparison. Investigate stale update handling before allowing equal timestamps.
+5. Ghost scheduled send can bypass “Mark as Read on Send or Reaction”. Automatic Offline also suppresses online while
+   the separate online toggle is off; confirm intended interaction before altering it.
+6. Softgram settings and switch accessibility actions have hard-coded English. A locked switch's VoiceOver activation
+   may bypass its lock; this is a hypothesis requiring an accessibility test.
+
+Run targeted checks and the inherited sync suite when the affected code requires it. Record concrete failures and
+environment restrictions. Do not claim compilation, simulator visuals, signed push or SideStore installation were
+verified without observing them.
+
 ## Build
 
 The app is built using Bazel via the `Make.py` wrapper. There is no selective per-module build — the only supported invocation builds the full `Telegram/Telegram` target.
@@ -13,7 +554,7 @@ The app is built using Bazel via the `Make.py` wrapper. There is no selective pe
 
 ```sh
 python3 build-system/Make/Make.py --overrideXcodeVersion \
- --cacheDir ~/telegram-bazel-cache \
+ --cacheDir "/Volumes/SATA SSD/telegram-bazel-cache" \
  build \
  --configurationPath build-system/appstore-configuration.json \
  --gitCodesigningRepository git@gitlab.com:peter-iakovlev/fastlanematch.git \
@@ -39,7 +580,7 @@ out and filled the disk, and those tagged `exclusive` (timed checks that broke b
 side in one bazel run, e.g.:
 
 ```sh
-source ~/.zshrc 2>/dev/null; python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir ~/telegram-bazel-cache \
+source ~/.zshrc 2>/dev/null; python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir "/Volumes/SATA SSD/telegram-bazel-cache" \
  test --configurationPath build-system/appstore-configuration.json \
  --gitCodesigningRepository git@gitlab.com:peter-iakovlev/fastlanematch.git \
  --gitCodesigningType development --gitCodesigningUseCurrent --target //submodules/TextFormat:TextFormatTests
@@ -593,3 +1134,16 @@ This repo includes a tgcalls testbench (CLI tool, Go/Pion SFU, Docker build) lay
 Build the test binary from this directory with:
 
 `./build-input/bazel-9.2.0-darwin-arm64 build //submodules/TgVoipWebrtc/tgcalls/tools/cli:tgcalls_cli`
+- **Step C2 DONE in code (2026-12-07 morning, resumed after pause):** `State/SoftgramChatLocalCopyBackfill.swift` (state `shadow.copy.v1.backfill.<peer>`, source seam `SoftgramChatLocalCopyBackfillSource`, runner, manager started in Account.swift, engine accessors `chatLocalCopyBackfillStatus`/`restartChatLocalCopyBackfill`), `setPolicy` hooks mode transitions. Contract `docs/contracts/step-c2-chat-local-copy-backfill.md`. Regression 452 tests/target 0 failures; app build PASSED (`/private/tmp/softgram-c2-app-build.log`). Gaps: production source/manager timers/Account wiring never executed; lowSpace pause resumes only on policy change/restart/launch; full sync still owed. Next: independent C2 contract tests, then D, E, F.
+- **C2 independent tests written (2026-12-07):** `Tests/StateSync/SoftgramChatLocalCopyBackfillContractTests.swift` (118 tests; last read result 110 pass / 3 fail per target, final rerun unread). Real defect: when a source signal delivers synchronously during subscribe (`.single(page)`, `.fail(error)`, sync download result) the runner never emits an outcome (testSynchronouslyDelivered{FetchResult,FetchError,DownloadResult}IsProcessed). Fix in `SoftgramChatLocalCopyBackfill.swift`, rerun both targets. Disk was full during the run; user approved cleanup (iCloud archive copy, iOS DeviceSupport, trash, ollama, colima, /private/tmp/softgram*; 63 GB free now). Then D, E, F, full sync + app build.
+- **C2 independent tests PASS (2026-12-07):** defect (sync-delivered source signal replaced the next step's disposable) fixed via `track(_:)` helper in `SoftgramChatLocalCopyBackfill.swift`. 118 backfill contract tests + 7 regression classes: 570 tests/target, 0 failures (log `/private/tmp/softgram-c2-backfill-fix-tests.log`). Full sync + app build for the post-fix state still owed. Next: step D.
+- **Step D DONE in code (2026-12-07):** chat nav button + `softgramChatLocalCopySettingsController(context:peerId:confirmTitle:completion:)` (SettingsUI, ItemListController, reusable for step E), notice under title via `ChatTitlePanelContext.softgramLocalCopyNotice`, pure functions `SoftgramChatLocalCopyPanel` in TelegramCore. Contract `docs/contracts/step-d-chat-local-copy-panel.md`. App build PASSED (`/private/tmp/softgram-d-app-build.log`), regression 534 tests/target 0 failures. Visuals unverified. Gaps: Saved Messages/topics excluded, low-space notice has no free-space watcher, pure functions have no independent tests yet. Next: independent D tests, E, F.
+- **Disk cache moving to external APFS volume `/Volumes/SATA SSD/telegram-bazel-cache` (user approved 2026-12-07; Time Machine Nov backups deleted by user, 190 GB free there).** Use `--disk_cache=/Volumes/SATA SSD/telegram-bazel-cache` once the copy is verified; the volume must be mounted/unlocked for fast builds. Output base stays on the Mac.
+- **D independent tests PASS (2026-12-07):** SoftgramChatLocalCopyPanelContractTests 58/58 on both targets, no defects. Next: cache move (waiting for user chown of /Volumes/SATA SSD/telegram-bazel-cache), E, F.
+- **Step E DONE in code (2026-12-07):** delete-for-companion for MESSAGES. `State/SoftgramDeleteForCompanion.swift` (switch `softgramDeleteForCompanionAvailability = .off`; `.previewWithoutServerDelete` runs the whole flow without any server request, for simulator checking; `.on` = real delete-for-everyone), UI `ChatControllerSoftgramDeleteForCompanion.swift`, entry in `ChatControllerAdminBanUsers.swift` (old `#if false` replaced). FINDING: `ChatControllerOpenMessageContextMenu.swift` had an UNGATED "Delete for everyone and keep local copy" entry calling `prepareShadowDeletion` for real; now gated by the same switch (hidden). Contract `docs/contracts/step-e-delete-for-companion.md`. App build PASSED (`/private/tmp/softgram-e-app-build.log`), regression 559 tests/target 0 failures. Gaps: no E tests yet (independent pass owed), visuals/e2e unverified, attachments stored twice (copy + stage-4 snapshot), full sync owed.
+- **E independent tests PASS (2026-12-07):** SoftgramDeleteForCompanionContractTests 140/140 on both targets (4 classes), no defects. Gaps: settleTimeout, webpage media, peer-level copy protection, journal read of deleteForCompanionResumeState. Next: cache switch, F.
+- **Disk cache MOVED (2026-12-07):** now `/Volumes/SATA SSD/telegram-bazel-cache` (116 GB, verified identical copy; old `~/telegram-bazel-cache` deleted). Use `"--disk_cache=/Volumes/SATA SSD/telegram-bazel-cache"` in all Bazel commands; volume must be mounted/unlocked, otherwise builds are slow.
+- **Step F DONE in code (2026-12-07):** F1 old global limit removed (maintenance no longer evicts, stage-4 preparation ignores it, limit row removed; one adapted test `SoftgramArchiveMaintenanceTests.testManagedArchiveStartupRecoversJournalBeforeApplyingLimit`); F2 `State/SoftgramChatLocalCopyOverview.swift` + Settings "Local Copies" section (total + per-chat rows) + tab uses it; F3 `State/SoftgramDeleteChatForCompanion.swift` + `ChatListUI/Sources/SoftgramDeleteChatForCompanionUI.swift` (private non-bot chats only, behind the same `.off` switch, completeness check + final check+delete in one transaction); F4 `SettingsUI/Sources/ShadowStorageCopyViewerController.swift` (plain table, newest 300, no attachment opening). Contract `docs/contracts/step-f-chat-deletion-and-viewer.md`. App build PASSED (`/private/tmp/softgram-f-app-build.log`), regression 795 tests/target 0 failures. Owed: independent F tests, full `--suite sync`, final app build, visual check by the user.
+- **F independent tests PASS (2026-12-07):** SoftgramChatDeletionContractTests 125/125 on both targets (4 classes), no defects; gap: prepareShadowDeletion ignoring old limit untested. Full --suite sync running next (log /private/tmp/softgram-final-sync.log), then final app build.
+- **FULL --suite sync PASSED (2026-12-07 after steps C2-F):** 14/14 targets (TelegramCoreTests 1944 s, TelegramCoreTestsLeanSyncCore 2183 s), log `/private/tmp/softgram-final-sync.log`. Latest app build with these exact sources: step F build PASSED (`/private/tmp/softgram-f-app-build.log`); no source change since. Owed to the user: visual check in simulator (tab, chat button/panel, notice, settings overview, viewer), set softgramDeleteForCompanionAvailability = .previewWithoutServerDelete to see the delete flow without server effects; decide whether tightening the date limit erases stored data (default: never). Retrofit of independent tests for stage 4 still open.
+- **2026-12-07 (user request, second test account): `softgramDeleteForCompanionAvailability` is now `.on`** — delete-for-companion really deletes on the server (also the context-menu 'Delete for everyone and keep local copy' entry). Test `testShippedSwitchIsOn` updated. App must be rebuilt for it to take effect; set back to `.off` before any real-account use.

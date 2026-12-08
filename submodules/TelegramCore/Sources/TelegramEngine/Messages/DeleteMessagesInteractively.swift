@@ -171,6 +171,7 @@ func deleteMessagesInteractively(transaction: Transaction, stateManager: Account
             }
         }
     }
+    SoftgramSecretChatCopyPreservation.preserve(transaction: transaction, postbox: postbox, ids: messageIds.map(\.messageId))
     _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: messageIds.map(\.messageId))
     
     stateManager?.notifyDeletedMessages(messageIds: messageIds.map(\.messageId))
@@ -261,6 +262,7 @@ func _internal_clearHistoryInteractively(postbox: Postbox, peerId: PeerId, threa
                 }
             }
         } else if peerId.namespace == Namespaces.Peer.SecretChat {
+            SoftgramSecretChatCopyPreservation.preserveAll(transaction: transaction, postbox: postbox, peerId: peerId)
             _internal_clearHistory(transaction: transaction, mediaBox: postbox.mediaBox, peerId: peerId, threadId: nil, namespaces: .all)
             
             if let state = transaction.getPeerChatState(peerId) as? SecretChatState {

@@ -14,6 +14,77 @@ public enum SoftgramSettings {
         ignoreRepeated: true
     )
 
+    /// Bottom tab visibility. Contacts and Calls are hidden and Shadow Storage is shown until the user chooses otherwise,
+    /// so an absent key means the default; `bool(forKey:)` alone would read absence as `false` and invert two of the three.
+    public struct TabVisibility: Equatable {
+        public var hidesShadowStorage: Bool
+        public var hidesContacts: Bool
+        public var hidesCalls: Bool
+
+        public init(hidesShadowStorage: Bool, hidesContacts: Bool, hidesCalls: Bool) {
+            self.hidesShadowStorage = hidesShadowStorage
+            self.hidesContacts = hidesContacts
+            self.hidesCalls = hidesCalls
+        }
+
+        public static let defaults = TabVisibility(hidesShadowStorage: false, hidesContacts: true, hidesCalls: true)
+    }
+
+    private static let hideShadowStorageTabKey = "Softgram.HideShadowStorageTab"
+    private static let hideContactsTabKey = "Softgram.HideContactsTab"
+    private static let hideCallsTabKey = "Softgram.HideCallsTab"
+
+    static func loadTabVisibility(from defaults: UserDefaults) -> TabVisibility {
+        func value(_ key: String, default fallback: Bool) -> Bool {
+            // A key stored with another type (or never stored) falls back to the default.
+            return (defaults.object(forKey: key) as? Bool) ?? fallback
+        }
+        return TabVisibility(
+            hidesShadowStorage: value(hideShadowStorageTabKey, default: TabVisibility.defaults.hidesShadowStorage),
+            hidesContacts: value(hideContactsTabKey, default: TabVisibility.defaults.hidesContacts),
+            hidesCalls: value(hideCallsTabKey, default: TabVisibility.defaults.hidesCalls)
+        )
+    }
+
+    static func storeTabVisibility(_ visibility: TabVisibility, to defaults: UserDefaults) {
+        defaults.set(visibility.hidesShadowStorage, forKey: hideShadowStorageTabKey)
+        defaults.set(visibility.hidesContacts, forKey: hideContactsTabKey)
+        defaults.set(visibility.hidesCalls, forKey: hideCallsTabKey)
+    }
+
+    private static let tabVisibilityValue = ValuePromise<TabVisibility>(
+        loadTabVisibility(from: UserDefaults.standard),
+        ignoreRepeated: true
+    )
+
+    public static var currentTabVisibility: TabVisibility {
+        return loadTabVisibility(from: UserDefaults.standard)
+    }
+
+    public static var tabVisibility: Signal<TabVisibility, NoError> {
+        return tabVisibilityValue.get()
+    }
+
+    public static func setHidesShadowStorageTab(_ hidden: Bool) {
+        updateTabVisibility { $0.hidesShadowStorage = hidden }
+    }
+
+    public static func setHidesContactsTab(_ hidden: Bool) {
+        updateTabVisibility { $0.hidesContacts = hidden }
+    }
+
+    public static func setHidesCallsTab(_ hidden: Bool) {
+        updateTabVisibility { $0.hidesCalls = hidden }
+    }
+
+    private static func updateTabVisibility(_ f: (inout TabVisibility) -> Void) {
+        var visibility = currentTabVisibility
+        f(&visibility)
+        // All three are written explicitly, so a later change of the defaults cannot flip a choice the user already made.
+        storeTabVisibility(visibility, to: UserDefaults.standard)
+        tabVisibilityValue.set(visibility)
+    }
+
     public struct GhostModeOptions: OptionSet {
         public let rawValue: Int
 

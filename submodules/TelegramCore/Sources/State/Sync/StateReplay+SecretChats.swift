@@ -9,7 +9,7 @@ import EncryptionProvider
 /// outbox.
 extension ReplayContext {
     func applyUpdateSecretChat(_ chat: Api.EncryptedChat) {
-        updateSecretChat(encryptionProvider: encryptionProvider, accountPeerId: accountPeerId, transaction: transaction, mediaBox: mediaBox, chat: chat, requestData: nil)
+        updateSecretChat(encryptionProvider: encryptionProvider, accountPeerId: accountPeerId, transaction: transaction, mediaBox: mediaBox, chat: chat, requestData: nil, postbox: postbox)
     }
     
     func applyAddSecretMessages(_ messages: [Api.EncryptedMessage]) {

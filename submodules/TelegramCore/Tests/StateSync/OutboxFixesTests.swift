@@ -738,6 +738,149 @@ final class OutboxFixesTests: StateSyncTestCase {
         XCTAssertEqual(self.count("messages.deleteMessages"), 1)
     }
 
+    func testShadowDeletionStopsAfterRejectedSecondBatch() {
+        self.launchWithUserChat()
+        let peerId = self.user
+        let ids = (1 ... 101).map { self.messageId(peerId, Int32($0)) }
+        for id in 1 ... 101 {
+            self.fixture.storeMessage(peerId: peerId, id: Int32(id), timestamp: self.baseDate + 2, authorId: peerId, text: "not deleted")
+        }
+        self.server.on("messages.deleteMessages", self.affectedMessages())
+        self.server.on("messages.deleteMessages", .error(code: 400, text: "MESSAGE_DELETE_FORBIDDEN"))
+        self.fixture.transaction { transaction -> Void in
+            let archives = ids.map { id in SoftgramArchivedMessage(message: transaction.getMessage(id)!) }
+            transaction.putItemCacheEntry(id: SoftgramMessageArchive.deletedKey(peerId), entry: SoftgramMessageArchive.encodeRecords(archives))
+            ShadowDeletionTracking.put(transaction: transaction, status: ShadowDeletionStatus(operationId: "partial", peerId: peerId, messageIds: ids, completedCount: 0, state: .pending))
+            transaction.operationLogAddEntry(peerId: peerId, tag: OperationLogTags.CloudChatRemoveMessages, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: CloudChatRemoveMessagesOperation(messageIds: ids, threadId: nil, type: .forEveryone, shadowOperationId: "partial"))
+        }
+        self.startLoop(managedCloudChatRemoveMessagesOperations(postbox: self.fixture.postbox, network: self.network, stateManager: self.stateManager))
+        self.fixture.eventually {
+            self.fixture.transaction { ShadowDeletionTracking.read(transaction: $0, id: "partial")?.state == .failed } ?? false
+        }
+        let status = self.fixture.transaction { ShadowDeletionTracking.read(transaction: $0, id: "partial") }
+        XCTAssertEqual(status??.completedCount, 100)
+        XCTAssertNil(self.fixture.message(ids[0]), "the confirmed batch must be removed locally")
+        XCTAssertNotNil(self.fixture.message(ids[100]), "the rejected batch must stay locally")
+        XCTAssertEqual(self.count("messages.deleteMessages"), 2)
+    }
+
+    func testShadowDeletionConfirmsOnlyAfterRetrySucceeds() {
+        self.launchWithUserChat()
+        let peerId = self.user
+        let ids = [self.messageId(peerId, 1)]
+        self.server.on("messages.deleteMessages", .error(code: 500, text: "INTERNAL"))
+        self.server.on("messages.deleteMessages", self.affectedMessages())
+        self.fixture.transaction { transaction -> Void in
+            let archived = SoftgramArchivedMessage(message: transaction.getMessage(ids[0])!)
+            transaction.putItemCacheEntry(id: SoftgramMessageArchive.deletedKey(peerId), entry: SoftgramMessageArchive.encodeRecords([archived]))
+            ShadowDeletionTracking.put(transaction: transaction, status: ShadowDeletionStatus(operationId: "retry", peerId: peerId, messageIds: ids, completedCount: 0, state: .pending))
+            transaction.operationLogAddEntry(peerId: peerId, tag: OperationLogTags.CloudChatRemoveMessages, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: CloudChatRemoveMessagesOperation(messageIds: ids, threadId: nil, type: .forEveryone, shadowOperationId: "retry"))
+        }
+        self.startLoop(managedCloudChatRemoveMessagesOperations(postbox: self.fixture.postbox, network: self.network, stateManager: self.stateManager))
+        self.fixture.eventually {
+            self.fixture.transaction { ShadowDeletionTracking.read(transaction: $0, id: "retry")?.state == .confirmed } ?? false
+        }
+        XCTAssertEqual(self.count("messages.deleteMessages"), 2)
+        XCTAssertNil(self.fixture.message(ids[0]))
+    }
+
+    private func assertChangedShadowMediaBlocksRequest(remove: Bool) throws {
+        self.launchWithUserChat()
+        let peerId = self.user
+        let id = self.messageId(peerId, 17)
+        let bytes = Data("complete attachment".utf8)
+        let resource = LocalFileMediaResource(fileId: 8321, size: Int64(bytes.count))
+        let media = TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: 8321), partialReference: nil, resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/octet-stream", size: Int64(bytes.count), attributes: [], alternativeRepresentations: [])
+        let message = StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: self.baseDate, flags: [.Incoming], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: peerId, text: "media", attributes: [], media: [media])
+        self.fixture.transaction { transaction -> Void in
+            let _ = transaction.addMessages([message], location: .Random)
+        }
+        let expected = try XCTUnwrap(self.fixture.transaction { transaction in transaction.getMessage(id).map { SoftgramArchivedMessage(message: $0) } } ?? nil)
+        let generation = UUID().uuidString
+        let prepared = expected.withMediaRecords([try XCTUnwrap(SoftgramArchivedMedia(media))], incomplete: false, mediaStorageGeneration: generation)
+        let directory = self.fixture.postbox.mediaBox.basePath + "-shadow/\(peerId.toInt64())_\(id.namespace)_\(id.id).gen-\(generation)"
+        let name = Data(resource.id.stringRepresentation.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
+        let path = directory + "/" + name
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        try bytes.write(to: URL(fileURLWithPath: path))
+        let operationId = UUID().uuidString
+        let committed = self.fixture.transaction { transaction in
+            softgramCommitPreparedShadowDeletion(transaction: transaction, postbox: self.fixture.postbox, peerId: peerId, expected: [expected], prepared: [prepared], freeBytes: 64 * 1024 * 1024, operationId: operationId)
+        } ?? nil
+        XCTAssertEqual(committed, operationId)
+        if remove {
+            try FileManager.default.removeItem(atPath: path)
+        } else {
+            try Data("changed size".utf8).write(to: URL(fileURLWithPath: path))
+        }
+        self.startLoop(managedCloudChatRemoveMessagesOperations(postbox: self.fixture.postbox, network: self.network, stateManager: self.stateManager))
+        self.fixture.eventually {
+            self.fixture.transaction { ShadowDeletionTracking.read(transaction: $0, id: operationId)?.state == .failed } ?? false
+        }
+        XCTAssertEqual(self.count("messages.deleteMessages"), 0)
+        XCTAssertNotNil(self.fixture.message(id))
+        let status = self.fixture.transaction { ShadowDeletionTracking.read(transaction: $0, id: operationId) }
+        XCTAssertEqual(status??.completedCount, 0)
+        XCTAssertEqual(status??.retainedMessages, [prepared])
+    }
+
+    func testShadowDeletionDoesNotSendWhenMediaChanges() throws {
+        try self.assertChangedShadowMediaBlocksRequest(remove: false)
+    }
+
+    func testShadowDeletionDoesNotSendWhenMediaIsRemoved() throws {
+        try self.assertChangedShadowMediaBlocksRequest(remove: true)
+    }
+
+    func testShadowDeletionMissingPeerFailsWithoutRequest() {
+        self.launchIdle()
+        let peerId = StateSyncFixture.userPeerId(999999)
+        let ids = [self.messageId(peerId, 1)]
+        self.fixture.transaction { transaction -> Void in
+            ShadowDeletionTracking.put(transaction: transaction, status: ShadowDeletionStatus(operationId: "missing", peerId: peerId, messageIds: ids, completedCount: 0, state: .pending))
+            transaction.operationLogAddEntry(peerId: peerId, tag: OperationLogTags.CloudChatRemoveMessages, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: CloudChatRemoveMessagesOperation(messageIds: ids, threadId: nil, type: .forEveryone, shadowOperationId: "missing"))
+        }
+        self.startLoop(managedCloudChatRemoveMessagesOperations(postbox: self.fixture.postbox, network: self.network, stateManager: self.stateManager))
+        self.fixture.eventually {
+            self.fixture.transaction { ShadowDeletionTracking.read(transaction: $0, id: "missing")?.state == .failed } ?? false
+        }
+        XCTAssertEqual(self.count("messages.deleteMessages"), 0)
+    }
+
+    func testShadowDeletionRejectsOperationThatDoesNotMatchItsSavedCopy() {
+        self.launchWithUserChat()
+        let peerId = self.user
+        let savedId = self.messageId(peerId, 1)
+        let otherId = self.messageId(peerId, 2)
+        self.fixture.transaction { transaction -> Void in
+            ShadowDeletionTracking.put(transaction: transaction, status: ShadowDeletionStatus(operationId: "mismatch", peerId: peerId, messageIds: [savedId], completedCount: 0, state: .pending))
+            transaction.operationLogAddEntry(peerId: peerId, tag: OperationLogTags.CloudChatRemoveMessages, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: CloudChatRemoveMessagesOperation(messageIds: [otherId], threadId: nil, type: .forEveryone, shadowOperationId: "mismatch"))
+        }
+        self.startLoop(managedCloudChatRemoveMessagesOperations(postbox: self.fixture.postbox, network: self.network, stateManager: self.stateManager))
+        self.fixture.eventually {
+            self.fixture.transaction { ShadowDeletionTracking.read(transaction: $0, id: "mismatch")?.state == .failed } ?? false
+        }
+        XCTAssertEqual(self.count("messages.deleteMessages"), 0)
+        XCTAssertNotNil(self.fixture.message(savedId))
+    }
+
+    func testShadowDeletionRejectsInvalidPersistedProgress() {
+        self.launchWithUserChat()
+        let peerId = self.user
+        let ids = [self.messageId(peerId, 1)]
+        self.fixture.transaction { transaction -> Void in
+            ShadowDeletionTracking.put(transaction: transaction, status: ShadowDeletionStatus(operationId: "bad-progress", peerId: peerId, messageIds: ids, completedCount: -1, state: .pending))
+            XCTAssertTrue(ShadowDeletionTracking.isPending(transaction: transaction, id: ids[0]))
+            transaction.operationLogAddEntry(peerId: peerId, tag: OperationLogTags.CloudChatRemoveMessages, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: CloudChatRemoveMessagesOperation(messageIds: ids, threadId: nil, type: .forEveryone, shadowOperationId: "bad-progress"))
+        }
+        self.startLoop(managedCloudChatRemoveMessagesOperations(postbox: self.fixture.postbox, network: self.network, stateManager: self.stateManager))
+        self.fixture.eventually {
+            self.fixture.transaction { ShadowDeletionTracking.read(transaction: $0, id: "bad-progress")?.state == .failed } ?? false
+        }
+        XCTAssertEqual(self.count("messages.deleteMessages"), 0)
+        XCTAssertNotNil(self.fixture.message(ids[0]))
+    }
+
     func testDraftsAskATransientErrorAgain() {
         self.launchWithUserChat()
         let user = self.user

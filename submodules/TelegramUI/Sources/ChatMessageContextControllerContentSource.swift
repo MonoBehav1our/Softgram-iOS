@@ -43,6 +43,10 @@ final class ChatMessageContextExtractedContentSource: ContextExtractedContentSou
     private let snapshot: Bool
     
     var shouldBeDismissed: Signal<Bool, NoError> {
+        // Archived bubbles are synthetic and intentionally absent from the message database.
+        if self.message.id.namespace == Namespaces.Message.SoftgramArchived {
+            return .single(false)
+        }
         if self.message.adAttribute != nil {
             return .single(false)
         }

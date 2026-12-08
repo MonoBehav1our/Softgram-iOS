@@ -12,6 +12,18 @@ enum AutomaticOfflineRefreshSource: String {
     case scheduledMessageAccepted
     case scheduledMessageSent
     case readHistory
+    case ownPresenceOnline
+
+    /// Whether Ghost Mode wants this source to push the account offline. Every source needs Automatic Offline.
+    func requiresOfflineRefresh(ghostMode: SoftgramSettings.GhostModeOptions) -> Bool {
+        guard ghostMode.contains([.enabled, .automaticOffline]) else {
+            return false
+        }
+        if self == .readHistory && !ghostMode.contains([.messageReads, .readOnActions]) {
+            return false
+        }
+        return true
+    }
 
     static func sendResult(_ result: Api.Updates) -> Self {
         return result.allUpdates.contains { update in
@@ -20,6 +32,44 @@ enum AutomaticOfflineRefreshSource: String {
             }
             return false
         } ? .scheduledMessageAccepted : .outgoingMessage
+    }
+}
+
+/// Whether the account's own presence shows it as online at `now`. The server marks the account online when it
+/// sends a message and pushes that back as an `updateUserStatus` (the same signal AyuGram polls for).
+func isOnlinePresence(_ presence: PeerPresence?, now: Int32) -> Bool {
+    if let presence = presence as? TelegramUserPresence, case let .present(until) = presence.status {
+        return until > now
+    }
+    return false
+}
+
+/// Coalesces offline requests: one in flight at a time, and a request that arrives meanwhile is replayed once.
+struct AutomaticOfflineRequestGate {
+    private(set) var inFlight = false
+    private(set) var needsRefresh = false
+
+    /// Returns true when the caller must send the request now.
+    mutating func request() -> Bool {
+        if self.inFlight {
+            // The action may have reached the server after the in-flight status update.
+            self.needsRefresh = true
+            return false
+        }
+        return true
+    }
+
+    mutating func begin(isOffline: Bool) {
+        self.inFlight = isOffline
+        self.needsRefresh = false
+    }
+
+    /// Returns true when another offline request must follow the one that just finished.
+    mutating func finish(stillRequired: Bool) -> Bool {
+        self.inFlight = false
+        let again = self.needsRefresh && stillRequired
+        self.needsRefresh = false
+        return again
     }
 }
 
@@ -34,8 +84,7 @@ private final class AccountPresenceManagerImpl {
     
     private var wasOnline = false
     private var wasForcedOffline = false
-    private var offlineRequestInFlight = false
-    private var needsOfflineRefresh = false
+    private var offlineGate = AutomaticOfflineRequestGate()
     
     init(queue: Queue, shouldKeepOnlinePresence: Signal<(online: Bool, forceOffline: Bool), NoError>, network: Network) {
         self.queue = queue
@@ -68,26 +117,18 @@ private final class AccountPresenceManagerImpl {
     }
     
     func refreshAutomaticOffline(source: AutomaticOfflineRefreshSource) {
-        let ghostMode = SoftgramSettings.currentGhostMode
-        guard ghostMode.contains([.enabled, .automaticOffline]) else {
-            return
-        }
-        if source == .readHistory && !ghostMode.contains([.messageReads, .readOnActions]) {
+        guard source.requiresOfflineRefresh(ghostMode: SoftgramSettings.currentGhostMode) else {
             return
         }
         Logger.shared.log("AccountPresence", "Automatic offline refresh: \(source.rawValue)")
-        if self.offlineRequestInFlight {
-            // The action may have reached the server after the in-flight status update.
-            self.needsOfflineRefresh = true
-        } else {
+        if self.offlineGate.request() {
             self.updatePresence(false)
         }
     }
 
     private func updatePresence(_ isOnline: Bool) {
         let request: Signal<Api.Bool, MTRpcError>
-        self.offlineRequestInFlight = !isOnline
-        self.needsOfflineRefresh = false
+        self.offlineGate.begin(isOffline: !isOnline)
         if isOnline {
             let timer = SignalKitTimer(timeout: 30.0, repeat: false, completion: { [weak self] in
                 guard let strongSelf = self else {
@@ -123,12 +164,10 @@ private final class AccountPresenceManagerImpl {
             guard let strongSelf = self else {
                 return
             }
-            strongSelf.offlineRequestInFlight = false
-            if strongSelf.needsOfflineRefresh && SoftgramSettings.currentGhostMode.contains([.enabled, .automaticOffline]) {
+            if strongSelf.offlineGate.finish(stillRequired: SoftgramSettings.currentGhostMode.contains([.enabled, .automaticOffline])) {
                 strongSelf.updatePresence(false)
                 return
             }
-            strongSelf.needsOfflineRefresh = false
             strongSelf.isPerformingUpdate.set(false)
         }))
     }

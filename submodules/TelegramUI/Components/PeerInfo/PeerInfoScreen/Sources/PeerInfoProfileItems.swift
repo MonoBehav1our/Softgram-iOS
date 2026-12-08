@@ -986,6 +986,14 @@ func infoItems(
         ))
     }
 
+    // Softgram: the per-chat Local Copy settings, a plain accent row after the last info field (as "Add to Contacts").
+    // A secret chat's profile uses the secret chat's own peer id (its copy is keyed by it).
+    if let copyPeerId = (data.chatPeer ?? data.peer)?.id, SoftgramChatLocalCopyPanel.peerCanHaveCopy(peerId: copyPeerId, accountPeerId: context.account.peerId) {
+        items[currentPeerInfoSection, default: []].append(PeerInfoScreenActionItem(id: "softgramLocalCopySettings", text: "Local Copy Settings\u{2026}", action: {
+            interaction.openSoftgramLocalCopySettings(copyPeerId)
+        }))
+    }
+
     var result: [(AnyHashable, [PeerInfoScreenItem])] = []
     for section in InfoSection.allCases {
         if let sectionItems = items[section], !sectionItems.isEmpty {

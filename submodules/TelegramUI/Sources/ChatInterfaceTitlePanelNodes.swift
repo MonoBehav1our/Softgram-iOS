@@ -92,7 +92,7 @@ func titlePanelForChatPresentationInterfaceState(_ chatPresentationInterfaceStat
                             break loop
                         }
                     }
-                case .requestInProgress, .toastAlert, .inviteRequests:
+                case .requestInProgress, .toastAlert, .inviteRequests, .softgramLocalCopyNotice:
                     selectedContext = context
                     break loop
             }
@@ -174,7 +174,12 @@ func titlePanelForChatPresentationInterfaceState(_ chatPresentationInterfaceStat
         }
     }
     
-    if (selectedContext == nil || selectedContext! <= .pinnedMessage) {
+    // Softgram: the report / add-contact bar keeps precedence over the local copy notice.
+    var selectedContextIsSoftgramNotice = false
+    if case .softgramLocalCopyNotice? = selectedContext {
+        selectedContextIsSoftgramNotice = true
+    }
+    if (selectedContext == nil || selectedContext! <= .pinnedMessage || selectedContextIsSoftgramNotice) {
         if displayActionsPanel {
             if let currentPanel = currentPanel as? ChatReportPeerTitlePanelNode {
                 return currentPanel
@@ -210,6 +215,16 @@ func titlePanelForChatPresentationInterfaceState(_ chatPresentationInterfaceStat
                     return currentPanel
                 } else {
                     let panel = ChatToastAlertPanelNode()
+                    panel.text = text
+                    panel.interfaceInteraction = interfaceInteraction
+                    return panel
+                }
+            case let .softgramLocalCopyNotice(text):
+                if let currentPanel = currentPanel as? ChatSoftgramLocalCopyNoticeTitlePanelNode {
+                    currentPanel.text = text
+                    return currentPanel
+                } else {
+                    let panel = ChatSoftgramLocalCopyNoticeTitlePanelNode()
                     panel.text = text
                     panel.interfaceInteraction = interfaceInteraction
                     return panel
